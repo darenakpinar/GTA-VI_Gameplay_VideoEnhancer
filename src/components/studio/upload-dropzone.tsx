@@ -1,0 +1,126 @@
+"use client";
+
+import { useId, useRef, useState } from "react";
+import { FileVideo, Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { UPLOAD_LIMITS } from "@/lib/config/limits";
+import { formatBytes } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+const ACCEPT = [...UPLOAD_LIMITS.mimeTypes, ...UPLOAD_LIMITS.extensions].join(",");
+
+export const LIMIT_SUMMARY = [
+  "MP4 · H.264 preferred",
+  `Up to ${UPLOAD_LIMITS.maxDurationSeconds} seconds`,
+  `Up to ${formatBytes(UPLOAD_LIMITS.maxFileSizeBytes)}`,
+  `Up to ${UPLOAD_LIMITS.maxLongEdge} × ${UPLOAD_LIMITS.maxShortEdge}`,
+] as const;
+
+/** Hidden file input plus the button that opens it. */
+export function FilePickerButton({
+  onSelect,
+  children,
+  disabled,
+  ...buttonProps
+}: {
+  onSelect: (file: File) => void;
+  children: React.ReactNode;
+  disabled?: boolean;
+} & Pick<React.ComponentProps<typeof Button>, "variant" | "size" | "className">) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+
+  return (
+    <>
+      <input
+        ref={inputRef}
+        id={inputId}
+        type="file"
+        accept={ACCEPT}
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden
+        disabled={disabled}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          // Reset so choosing the same file again still fires a change event.
+          event.target.value = "";
+          if (file) onSelect(file);
+        }}
+      />
+      <Button type="button" disabled={disabled} onClick={() => inputRef.current?.click()} {...buttonProps}>
+        {children}
+      </Button>
+    </>
+  );
+}
+
+export function UploadDropzone({ onSelect }: { onSelect: (file: File) => void }) {
+  // Counted rather than boolean: dragenter/leave also fire for child elements.
+  const [dragDepth, setDragDepth] = useState(0);
+  const [ignoredExtra, setIgnoredExtra] = useState(false);
+  const dragging = dragDepth > 0;
+
+  return (
+    <div
+      data-dragging={dragging || undefined}
+      onDragEnter={(event) => {
+        event.preventDefault();
+        setDragDepth((depth) => depth + 1);
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={() => setDragDepth((depth) => Math.max(0, depth - 1))}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragDepth(0);
+        const files = event.dataTransfer.files;
+        setIgnoredExtra(files.length > 1);
+        if (files[0]) onSelect(files[0]);
+      }}
+      className={cn(
+        "relative flex min-h-[22rem] flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-colors duration-200",
+        dragging ? "border-primary bg-accent" : "border-border-tint bg-background/60 hover:border-primary/40",
+      )}
+    >
+      <div
+        aria-hidden
+        className={cn(
+          "flex size-16 items-center justify-center rounded-2xl border border-border-tint bg-card shadow-soft transition-transform duration-300",
+          dragging && "-translate-y-1 scale-105",
+        )}
+      >
+        {dragging ? <FileVideo className="size-7 text-primary" /> : <Upload className="size-7 text-primary" />}
+      </div>
+      <h2 className="mt-6 text-xl font-semibold tracking-tight text-foreground">
+        {dragging ? "Drop to load this clip" : "Drop a video here"}
+      </h2>
+      <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
+        Your file is read locally in this browser. Nothing is uploaded in demo mode.
+      </p>
+      <FilePickerButton onSelect={onSelect} size="lg" className="mt-6">
+        <Upload />
+        Choose a video
+      </FilePickerButton>
+
+      <ul aria-label="Input limits" className="mt-8 flex flex-wrap justify-center gap-2">
+        {LIMIT_SUMMARY.map((limit) => (
+          <li
+            key={limit}
+            className="rounded-full border border-border bg-card px-3 py-1 font-mono text-[0.7rem] text-slate-600"
+          >
+            {limit}
+          </li>
+        ))}
+      </ul>
+
+      {ignoredExtra && (
+        <p role="status" className="mt-4 text-xs text-muted-foreground">
+          Several files were dropped. Only the first one was loaded.
+        </p>
+      )}
+    </div>
+  );
+}

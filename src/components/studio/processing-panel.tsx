@@ -1,0 +1,193 @@
+"use client";
+
+import { Check, Loader2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { StatusPill } from "@/components/ui/status-pill";
+import { JOB_STAGES, stageIndex } from "@/features/enhancement/stages";
+import { cn } from "@/lib/utils";
+import type { EnhancementJob } from "@/types/enhancement";
+import { isActive } from "@/types/enhancement";
+
+type StageState = "done" | "active" | "failed" | "pending";
+
+function stageState(job: EnhancementJob, index: number): StageState {
+  if (job.status === "completed") return "done";
+  const current = stageIndex(job.progress.stage);
+  if (index < current) return "done";
+  if (index === current) return job.status === "failed" ? "failed" : isActive(job) ? "active" : "pending";
+  return "pending";
+}
+
+export function StageList({ job }: { job: EnhancementJob }) {
+  return (
+    <ol className="flex flex-col">
+      {JOB_STAGES.map((stage, index) => {
+        const state = stageState(job, index);
+        const last = index === JOB_STAGES.length - 1;
+        return (
+          <li
+            key={stage.id}
+            data-stage={stage.id}
+            data-state={state}
+            aria-current={state === "active" ? "step" : undefined}
+            className="relative flex gap-4 pb-5 last:pb-0"
+          >
+            {!last && (
+              <span
+                aria-hidden
+                className={cn(
+                  "absolute top-7 bottom-0 left-[0.8125rem] w-px",
+                  state === "done" ? "bg-primary/40" : "bg-border",
+                )}
+              />
+            )}
+            <span
+              aria-hidden
+              className={cn(
+                "relative z-[1] flex size-[1.6875rem] shrink-0 items-center justify-center rounded-full border transition-colors duration-300",
+                state === "done" && "border-primary bg-primary text-white",
+                state === "active" && "border-primary bg-card text-primary",
+                state === "failed" && "border-red-500 bg-red-50 text-red-600",
+                state === "pending" && "border-border bg-card text-slate-300",
+              )}
+            >
+              {state === "done" && <Check className="size-3.5" strokeWidth={3} />}
+              {state === "active" && <Loader2 className="size-3.5 animate-spin" />}
+              {state === "failed" && <X className="size-3.5" strokeWidth={3} />}
+              {state === "pending" && <span className="size-1.5 rounded-full bg-current" />}
+            </span>
+
+            <div className="min-w-0 flex-1 pt-0.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <p
+                  className={cn(
+                    "text-sm font-medium",
+                    state === "pending" ? "font-normal text-slate-500" : state === "failed" ? "text-red-700" : "text-foreground",
+                  )}
+                >
+                  {stage.label}
+                </p>
+                {state === "active" && (
+                  <span className="font-mono text-xs text-primary tabular-nums">
+                    {Math.round(job.progress.stageProgress * 100)}%
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {stage.description}
+              </p>
+              {state === "active" && (
+                <div aria-hidden className="mt-2.5 h-1 overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-primary to-cyan transition-[width] duration-150 ease-linear"
+                    style={{ width: `${job.progress.stageProgress * 100}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function OverallProgress({ job, className }: { job: EnhancementJob; className?: string }) {
+  const percent = Math.round(job.progress.overall * 100);
+  return (
+    <div
+      role="progressbar"
+      aria-label={job.simulated ? "Simulated progress" : "Processing progress"}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      className={cn("h-2 overflow-hidden rounded-full bg-secondary", className)}
+    >
+      <div
+        className={cn(
+          "h-full rounded-full transition-[width] duration-150 ease-linear",
+          job.status === "failed"
+            ? "bg-red-400"
+            : job.status === "canceled"
+              ? "bg-slate-300"
+              : "bg-gradient-to-r from-primary to-cyan",
+        )}
+        style={{ width: `${percent}%` }}
+      />
+    </div>
+  );
+}
+
+export function ProcessingPanel({
+  job,
+  onCancel,
+  canceling,
+}: {
+  job: EnhancementJob;
+  onCancel: () => void;
+  canceling: boolean;
+}) {
+  const percent = Math.round(job.progress.overall * 100);
+  const active = isActive(job);
+  const activeStage = JOB_STAGES.find((stage) => stage.id === job.progress.stage);
+
+  return (
+    <section aria-label="Processing" className="surface overflow-hidden">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+        <div>
+          <h2 className="text-sm font-semibold text-foreground">
+            {job.simulated ? "Demo processing" : "Processing"}
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {job.status === "queued"
+              ? "Queued…"
+              : activeStage
+                ? `${activeStage.label}…`
+                : job.status === "failed"
+                  ? "Stopped"
+                  : "Wrapping up…"}
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          {job.simulated && (
+            <StatusPill tone="lime" dot>
+              Simulated progress
+            </StatusPill>
+          )}
+          {active && (
+            <Button type="button" variant="outline" size="sm" onClick={onCancel} disabled={canceling}>
+              <X />
+              Cancel
+            </Button>
+          )}
+        </div>
+      </header>
+
+      <div className="px-5 py-5">
+        <div className="mb-2 flex items-baseline justify-between">
+          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Overall</span>
+          <span data-testid="overall-percent" className="font-mono text-sm font-medium text-foreground tabular-nums">
+            {percent}%
+          </span>
+        </div>
+        <OverallProgress job={job} />
+
+        {/* Polite summary for screen readers; the visual list below updates far more often. */}
+        <p className="sr-only" role="status">
+          {activeStage ? `${activeStage.label}.` : ""}
+        </p>
+
+        <div className="mt-6">
+          <StageList job={job} />
+        </div>
+
+        {job.simulated && (
+          <p className="mt-6 rounded-xl border border-border bg-background px-4 py-3 text-xs leading-relaxed text-muted-foreground">
+            This is a timed walkthrough of the planned pipeline. Your video is not being uploaded,
+            analysed or enhanced, and no output file will be created.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
