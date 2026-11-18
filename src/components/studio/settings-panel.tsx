@@ -12,7 +12,12 @@ import {
   formatResolution,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { EnhancementPresetId, EnhancementSettings, VideoMetadata } from "@/types/enhancement";
+import type {
+  EnhancementPresetId,
+  EnhancementSettings,
+  ProcessingModeOption,
+  VideoMetadata,
+} from "@/types/enhancement";
 
 function Panel({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
   return (
@@ -70,19 +75,67 @@ export function SettingsPanel({
   metadata,
   disabled,
   demoMode,
+  modes = [],
 }: {
   settings: EnhancementSettings;
   onChange: (settings: EnhancementSettings) => void;
   metadata: VideoMetadata | null;
   disabled: boolean;
   demoMode: boolean;
+  /** Processing modes reported by the backend. Empty in demo mode. */
+  modes?: readonly ProcessingModeOption[];
 }) {
   const presetLabelId = useId();
+  // Real jobs run in the standard mode; its presets describe exactly what each one applies.
+  const standard = modes.find((mode) => mode.id === "standard");
+  const presetDetail = (id: string) => standard?.presets.find((preset) => preset.id === id)?.detail;
   const output = metadata ? computeOutputDimensions(metadata.width, metadata.height, settings.scale) : null;
 
   return (
     <Panel title="Enhancement settings">
       <div className="flex flex-col gap-6">
+        {modes.length > 0 && (
+          <div>
+            <p className="mb-2.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              Processing mode
+            </p>
+            <ul className="flex flex-col gap-2" data-testid="processing-modes">
+              {modes.map((mode) => (
+                <li
+                  key={mode.id}
+                  data-mode={mode.id}
+                  data-available={mode.available}
+                  className={cn(
+                    "rounded-xl border px-3.5 py-3",
+                    mode.available ? "border-primary/50 bg-accent" : "border-dashed border-border bg-background",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className={cn("text-sm font-medium", mode.available ? "text-foreground" : "text-slate-500")}>
+                      {mode.label}
+                    </span>
+                    <span
+                      className={cn(
+                        "shrink-0 font-mono text-xs",
+                        mode.available ? "text-accent-foreground" : "text-slate-500",
+                      )}
+                    >
+                      {mode.available ? (mode.kind === "ai" ? "AI model" : "Conventional") : "Not available"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    {!mode.available
+                      ? mode.unavailableReason
+                      : mode.kind === "ai"
+                        ? mode.technology
+                        : `${mode.technology}. No AI model is used.`}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div>
           <p id={presetLabelId} className="mb-2.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
             Preset
@@ -113,7 +166,7 @@ export function SettingsPanel({
                   <span className="min-w-0">
                     <span className="block text-sm font-medium text-foreground">{preset.name}</span>
                     <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-                      {preset.summary}
+                      {presetDetail(preset.id) ?? preset.summary}
                     </span>
                   </span>
                 </label>
@@ -155,8 +208,8 @@ export function SettingsPanel({
             <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />
             <span>
               {demoMode
-                ? "These are the dimensions the enhanced file would have. Producing it requires the GPU backend, which is not connected yet."
-                : "Dimensions of the enhanced file, calculated from your input."}
+                ? "These are the dimensions the processed file would have. Producing it requires the backend, which is not connected in demo mode."
+                : "Dimensions of the output file. The server measures your upload and checks the result against this."}
             </span>
           </p>
         </div>

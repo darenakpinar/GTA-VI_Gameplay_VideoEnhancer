@@ -18,6 +18,8 @@ export interface VideoMetadata {
   codec: string | null;
   /** Average frames per second from the container, if it could be read. */
   frameRate: number | null;
+  /** Whether the clip has an audio track. Only the backend's probe knows; undefined in the browser. */
+  hasAudio?: boolean;
 }
 
 export type EnhancementPresetId = "balanced" | "detail" | "denoise";
@@ -38,30 +40,79 @@ export interface EnhancementSettings {
   scale: ScaleFactor;
 }
 
-/** Ordered pipeline stages a job moves through while it is running. */
-export type JobStage = "validating" | "preparing" | "enhancing" | "encoding" | "finalizing";
+/**
+ * Pipeline stages a job can report while it is running. Which ones a job
+ * actually goes through depends on its engine: see `EnhancementJob.pipeline`.
+ * ("preparing" and "enhancing" belong to the demo walkthrough; "processing"
+ * is what the backend reports.)
+ */
+export type JobStage = "validating" | "preparing" | "enhancing" | "processing" | "encoding" | "finalizing";
+
+/** One stage of a job's pipeline, as described by the engine that runs it. */
+export interface PipelineStage {
+  id: JobStage;
+  label: string;
+  description: string;
+  /** True if the backend reports a measured percentage during this stage. */
+  measurable: boolean;
+}
+
+/**
+ * How a job is processed. `kind` is shown to users as-is: "conventional"
+ * means filters (FFmpeg), "ai" means a neural model. Never present a
+ * conventional mode as AI.
+ */
+export interface ProcessingMode {
+  id: string;
+  label: string;
+  kind: "conventional" | "ai";
+  /** The software doing the work, e.g. "FFmpeg" or a model name. */
+  technology: string;
+  description: string;
+}
+
+/** A processing mode as offered by the backend, with its availability. */
+export interface ProcessingModeOption extends ProcessingMode {
+  presets: { id: string; label: string; detail: string }[];
+  available: boolean;
+  unavailableReason: string | null;
+}
 
 export type EnhancementStatus = "queued" | "processing" | "completed" | "failed" | "canceled";
 
 export interface JobProgress {
-  /** Stage currently executing; null before the first stage and after the last. */
+  /**
+   * Stage currently executing; null before the first stage and after the last.
+   * For a failed or canceled job: the stage it stopped in.
+   */
   stage: JobStage | null;
-  /** 0–1 within the current stage. */
-  stageProgress: number;
-  /** 0–1 across the whole job. */
-  overall: number;
+  /** 0–1 within the current stage, or null when the backend cannot measure it. */
+  stageProgress: number | null;
+  /**
+   * 0–1 across the whole job, or null when no honest figure exists. Real jobs
+   * report null: only per-stage progress is measured, and it is never estimated.
+   */
+  overall: number | null;
 }
 
 /** A finished, downloadable output. Only ever produced by a real backend. */
 export interface EnhancementResult {
   jobId: string;
+  /** Streamable URL of the output, for the comparison player. */
   outputUrl: string;
-  /** Streamable copy of the source, for before/after comparison. */
-  originalUrl: string;
+  /** URL that downloads the output as a file. */
+  downloadUrl: string;
+  /** Streamable copy of the source, for before/after comparison. Null once the source is deleted. */
+  originalUrl: string | null;
+  fileName: string;
   width: number;
   height: number;
   fileSize: number;
   duration: number;
+  codec: string | null;
+  frameRate: number | null;
+  hasAudio: boolean;
+  /** When the stored files will be deleted. */
   expiresAt: string | null;
 }
 
@@ -90,10 +141,25 @@ export interface EnhancementJob {
   /** Intended output dimensions for these settings. */
   output: { width: number; height: number };
   progress: JobProgress;
+  /**
+   * Only set when processing succeeded and the output passed verification
+   * and is still stored. Never set for simulated jobs.
+   */
   result: EnhancementResult | null;
   error: APIError | null;
+  /** How the job is processed. Null for simulated jobs, which process nothing. */
+  mode: ProcessingMode | null;
+  /** The stages this job really goes through. Null for simulated jobs (see JOB_STAGES). */
+  pipeline: PipelineStage[] | null;
+  /** True while a running job has been asked to stop and has not stopped yet. */
+  cancelRequested: boolean;
+  /** How many times the backend retried after a transient failure. */
+  retryCount: number;
+  /** True for a completed job whose files have since been deleted by retention. */
+  expired: boolean;
   /** ISO 8601 timestamps. */
   createdAt: string;
+  startedAt: string | null;
   updatedAt: string;
   completedAt: string | null;
 }
@@ -107,6 +173,8 @@ export interface UploadedVideo {
 export interface CreateJobRequest {
   videoId: string;
   settings: EnhancementSettings;
+  /** Sent as `Idempotency-Key`, so a retried request cannot queue the job twice. */
+  idempotencyKey?: string;
 }
 
 export const ACTIVE_STATUSES: readonly EnhancementStatus[] = ["queued", "processing"];

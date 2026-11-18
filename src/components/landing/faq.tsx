@@ -2,7 +2,11 @@ import Link from "next/link";
 import { SectionHeader } from "@/components/layout/section";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { UPLOAD_LIMITS } from "@/lib/config/limits";
+import { API_BASE_URL } from "@/lib/config/site";
 import { formatBytes } from "@/lib/format";
+
+/** True when a processing backend is configured; false in demo mode. Known at build time. */
+const LIVE = API_BASE_URL !== null;
 
 const link = "font-medium text-primary underline underline-offset-4 hover:text-[#1d4ed8]";
 
@@ -39,10 +43,19 @@ const FAQ: { id: string; question: string; answer: React.ReactNode }[] = [
           The planned pipeline validates your clip, prepares its frames, runs AI restoration models
           on dedicated GPU servers, re-encodes the result and makes it available to download.
         </p>
-        <p>
-          Today the Studio runs in demo mode. It walks through those same stages on a timer, but no
-          AI enhancement is performed and no enhanced file is produced.
-        </p>
+        {LIVE ? (
+          <p>
+            Today the Studio runs Standard Enhancement: conventional FFmpeg processing (noise
+            reduction and Lanczos 2× scaling) on our servers. It does not use an AI model, so it
+            cleans and resamples the picture but cannot recover detail that is not in the source.
+            AI restoration follows once the GPU workers are connected.
+          </p>
+        ) : (
+          <p>
+            Today the Studio runs in demo mode. It walks through those same stages on a timer, but no
+            AI enhancement is performed and no enhanced file is produced.
+          </p>
+        )}
       </>
     ),
   },
@@ -50,6 +63,21 @@ const FAQ: { id: string; question: string; answer: React.ReactNode }[] = [
     id: "privacy",
     question: "What happens to my videos?",
     answer: (
+      LIVE ? (
+        <>
+          <p>
+            To process a video, the Studio uploads it to the FORGE server. It is stored privately
+            and can only be reached from the browser session that uploaded it. There are no accounts
+            yet, so that access is tied to a cookie in your browser.
+          </p>
+          <p>
+            The original and the processed result are deleted automatically after a short retention
+            period (24 hours by default; each job shows the exact time), or straight away when you
+            remove the job from the Dashboard. Full retention and privacy terms will be published
+            before public launch.
+          </p>
+        </>
+      ) : (
       <>
         <p>
           In this preview your video never leaves your device. It is read by your browser to show a
@@ -62,6 +90,7 @@ const FAQ: { id: string; question: string; answer: React.ReactNode }[] = [
           publish retention and privacy terms before that happens.
         </p>
       </>
+      )
     ),
   },
   {

@@ -1,0 +1,11 @@
+# Runtime dependencies for the API and the worker (Python 3.11+).
+fastapi~=0.163.1
+uvicorn[standard]~=0.54.0
+pydantic~=2.14
+pydantic-settings~=2.16
+SQLAlchemy~=2.1.9
+alembic~=1.20
+psycopg[binary]~=3.3
+redis~=8.1
+rq~=3.0
+python-multipart~=0.0.34

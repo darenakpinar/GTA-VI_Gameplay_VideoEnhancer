@@ -82,6 +82,17 @@
 
   --animate-shimmer: shimmer 2.2s linear infinite;
   --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
+  --animate-indeterminate: indeterminate 1.6s ease-in-out infinite;
+
+  /* A bar that slides across its track: shown when progress cannot be measured. */
+  @keyframes indeterminate {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(250%);
+    }
+  }
 
   @keyframes shimmer {
     from {

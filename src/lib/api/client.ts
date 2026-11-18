@@ -3,6 +3,7 @@ import type {
   CreateJobRequest,
   EnhancementJob,
   EnhancementResult,
+  ProcessingModeOption,
   UploadedVideo,
   VideoMetadata,
 } from "@/types/enhancement";
@@ -20,7 +21,7 @@ export type JobListener = (job: EnhancementJob) => void;
  *
  * Two implementations exist:
  *  - `DemoEnhancementClient` (lib/mock)  — local, simulated, never produces output.
- *  - `HttpEnhancementClient` (lib/api)   — talks to the FORGE API gateway.
+ *  - `HttpEnhancementClient` (lib/api)   — talks to the FORGE API (FastAPI, `backend/`).
  *
  * UI code must depend on this interface only, never on timers or mock data.
  */
@@ -54,6 +55,9 @@ export interface EnhancementApi {
 
   /** Remove a finished job from the history. */
   deleteJob(jobId: string): Promise<void>;
+
+  /** Processing modes the backend offers and whether each can be used now. Empty in demo mode. */
+  listModes(): Promise<ProcessingModeOption[]>;
 }
 
 /** Error thrown by every `EnhancementApi` implementation. */

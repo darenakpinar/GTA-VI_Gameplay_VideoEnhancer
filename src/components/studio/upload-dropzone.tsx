@@ -4,13 +4,15 @@ import { useId, useRef, useState } from "react";
 import { FileVideo, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { UPLOAD_LIMITS } from "@/lib/config/limits";
+import { API_BASE_URL } from "@/lib/config/site";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const ACCEPT = [...UPLOAD_LIMITS.mimeTypes, ...UPLOAD_LIMITS.extensions].join(",");
 
 export const LIMIT_SUMMARY = [
-  "MP4 · H.264 preferred",
+  // The backend accepts H.264 only; demo mode processes nothing, so there it is a preference.
+  API_BASE_URL !== null ? "MP4 · H.264" : "MP4 · H.264 preferred",
   `Up to ${UPLOAD_LIMITS.maxDurationSeconds} seconds`,
   `Up to ${formatBytes(UPLOAD_LIMITS.maxFileSizeBytes)}`,
   `Up to ${UPLOAD_LIMITS.maxLongEdge} × ${UPLOAD_LIMITS.maxShortEdge}`,
@@ -98,7 +100,9 @@ export function UploadDropzone({ onSelect }: { onSelect: (file: File) => void })
         {dragging ? "Drop to load this clip" : "Drop a video here"}
       </h2>
       <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
-        Your file is read locally in this browser. Nothing is uploaded in demo mode.
+        {API_BASE_URL !== null
+          ? "Your file is checked in this browser first. It is uploaded to FORGE only when you start processing."
+          : "Your file is read locally in this browser. Nothing is uploaded in demo mode."}
       </p>
       <FilePickerButton onSelect={onSelect} size="lg" className="mt-6">
         <Upload />

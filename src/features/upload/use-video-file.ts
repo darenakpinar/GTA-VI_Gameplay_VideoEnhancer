@@ -1,9 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { API_BASE_URL } from "@/lib/config/site";
 import type { VideoMetadata } from "@/types/enhancement";
 import { inspectVideo } from "./inspect";
 import { unreadableIssue, validateFile, validateMetadata, type ValidationIssue } from "./validation";
+
+// With a backend configured its input rules apply: H.264 is required, not just preferred.
+const RULES = { requireH264: API_BASE_URL !== null };
 
 export type Inspection =
   | { status: "inspecting" }
@@ -49,7 +53,7 @@ export function useVideoFile(): VideoFileState {
     inspectVideo(file, url, controller.signal)
       .then((metadata) => {
         if (controller.signal.aborted) return;
-        setResult({ file, inspection: { status: "ready", url, metadata, issues: validateMetadata(metadata) } });
+        setResult({ file, inspection: { status: "ready", url, metadata, issues: validateMetadata(metadata, RULES) } });
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;

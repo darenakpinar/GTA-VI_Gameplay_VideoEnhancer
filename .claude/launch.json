@@ -4,23 +4,20 @@
     {
       "name": "forge-dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "run",
-        "dev"
-      ],
+      "runtimeArgs": ["run", "dev"],
       "port": 3000
     },
     {
       "name": "forge-prod",
       "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "run",
-        "start",
-        "--",
-        "-p",
-        "3100"
-      ],
+      "runtimeArgs": ["run", "start", "--", "-p", "3100"],
       "port": 3100
+    },
+    {
+      "name": "forge-backend",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": ["scripts/dev-backend.sh"],
+      "port": 8000
     }
   ]
 }

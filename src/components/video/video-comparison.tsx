@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import {
   AlertTriangle,
   Columns2,
+  Download,
   Maximize2,
   Minimize2,
   Pause,
@@ -37,6 +38,14 @@ export interface VideoComparisonProps {
   /** Set false for silent sources to hide the mute control. */
   hasAudio?: boolean;
   defaultMode?: ComparisonMode;
+  /**
+   * How the right-hand video was produced, in the backend's own words, e.g.
+   * "Standard Enhancement · FFmpeg (conventional, not AI)". Shown with the
+   * measured resolutions so the comparison never implies more than was done.
+   */
+  processing?: string;
+  /** Adds a download button for the processed file to the transport. */
+  download?: { href: string; fileName: string };
   className?: string;
 }
 
@@ -89,6 +98,10 @@ function useMediaInfo(ref: React.RefObject<HTMLVideoElement | null>): { info: Me
  * Before/after player. Two <video> elements share one transport: the
  * enhanced video is the clock (and the only audible track) and the original
  * is kept in step with it.
+ *
+ * It plays whatever two URLs it is given: the bundled illustrative pair, or a
+ * real upload next to its real output from the backend. The resolutions under
+ * the stage are read from the decoded videos, not passed in.
  */
 export function VideoComparison({
   original,
@@ -98,6 +111,8 @@ export function VideoComparison({
   loop = true,
   hasAudio = true,
   defaultMode = "slider",
+  processing,
+  download,
   className,
 }: VideoComparisonProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -368,7 +383,9 @@ export function VideoComparison({
           <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-100 px-6 text-center">
             <AlertTriangle className="size-6 text-warning" aria-hidden />
             <p className="text-sm font-medium text-foreground">This comparison could not be loaded.</p>
-            <p className="text-sm text-muted-foreground">One of the two videos failed to load or decode.</p>
+            <p className="text-sm text-muted-foreground">
+              One of the two videos failed to load or decode. Nothing is shown in its place.
+            </p>
           </div>
         )}
       </div>
@@ -444,6 +461,13 @@ export function VideoComparison({
           >
             {expanded ? <Minimize2 /> : <Maximize2 />}
           </Button>
+          {download && (
+            <Button asChild variant="ghost" size="icon">
+              <a href={download.href} download={download.fileName} aria-label={`Download ${enhancedLabel} video`}>
+                <Download />
+              </a>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -455,6 +479,7 @@ export function VideoComparison({
         <MetaItem term={originalLabel} value={originalSize ? formatResolution(originalSize.width, originalSize.height) : "—"} />
         <MetaItem term={enhancedLabel} value={enhancedSize ? formatResolution(enhancedSize.width, enhancedSize.height) : "—"} />
         <MetaItem term="Length" value={duration ? formatTimecode(duration) : "—"} />
+        {processing && <MetaItem term="Processing" value={processing} />}
       </dl>
     </div>
   );

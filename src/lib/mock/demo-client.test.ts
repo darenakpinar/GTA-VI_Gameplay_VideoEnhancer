@@ -63,7 +63,7 @@ describe("DemoEnhancementClient", () => {
     const client = new DemoEnhancementClient(memoryStore());
     const job = await startJob(client);
     const overall: number[] = [];
-    client.watchJob(job.id, (update) => overall.push(update.progress.overall));
+    client.watchJob(job.id, (update) => overall.push(update.progress.overall as number));
 
     await vi.advanceTimersByTimeAsync(DEMO_TOTAL_MS + 500);
     expect(overall.every((value, index) => index === 0 || value >= overall[index - 1])).toBe(true);

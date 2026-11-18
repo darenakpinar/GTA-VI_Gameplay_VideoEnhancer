@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { API_BASE_URL } from "@/lib/config/site";
 import { Logo } from "./logo";
 
 const COLUMNS = [
@@ -65,11 +66,19 @@ export function SiteFooter() {
         </div>
 
         <div className="mt-12 grid gap-4 border-t border-border pt-6 text-xs leading-relaxed text-muted-foreground md:grid-cols-2">
-          <p>
-            <strong className="font-medium text-slate-700">Phase 1 preview.</strong> ClipRescue runs in
-            demo mode: processing is simulated in your browser, no AI enhancement is performed and no
-            enhanced video is produced.
-          </p>
+          {API_BASE_URL !== null ? (
+            <p>
+              <strong className="font-medium text-slate-700">Phase 2 preview.</strong> ClipRescue runs
+              Standard Enhancement: conventional FFmpeg processing, not AI. AI restoration is not
+              available yet.
+            </p>
+          ) : (
+            <p>
+              <strong className="font-medium text-slate-700">Phase 1 preview.</strong> ClipRescue runs in
+              demo mode: processing is simulated in your browser, no AI enhancement is performed and no
+              enhanced video is produced.
+            </p>
+          )}
           <p>
             <strong className="font-medium text-slate-700">$FORGE is planned, not live.</strong> No token
             has been issued or offered. Nothing on this site is financial advice or a promise of future

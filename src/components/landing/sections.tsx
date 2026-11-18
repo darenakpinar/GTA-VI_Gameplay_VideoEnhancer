@@ -17,6 +17,7 @@ import {
   VideoOff,
 } from "lucide-react";
 import { Reveal } from "@/components/layout/reveal";
+import { API_BASE_URL } from "@/lib/config/site";
 import { SectionHeader } from "@/components/layout/section";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -90,6 +91,9 @@ export function Features() {
 /* How it works                                                               */
 /* -------------------------------------------------------------------------- */
 
+/** True when a processing backend is configured; false in demo mode. Known at build time. */
+const LIVE = API_BASE_URL !== null;
+
 const STEPS = [
   {
     icon: Upload,
@@ -108,9 +112,11 @@ const STEPS = [
   {
     icon: Download,
     title: "Process and download your result",
-    body: "Your clip is enhanced on GPU servers, then compared side by side and downloaded.",
-    status: "Simulated in Phase 1",
-    tone: "amber",
+    body: LIVE
+      ? "Your clip is processed on the FORGE backend with conventional FFmpeg filters (AI restoration on GPU servers comes next), then compared side by side and downloaded."
+      : "Your clip is enhanced on GPU servers, then compared side by side and downloaded.",
+    status: LIVE ? "Works today · standard mode" : "Simulated in Phase 1",
+    tone: LIVE ? "green" : "amber",
   },
 ] as const;
 
@@ -338,8 +344,9 @@ export function FinalCta() {
             Try the Studio with your own clip
           </h2>
           <p className="mx-auto mt-4 max-w-lg text-base leading-relaxed text-slate-300 sm:text-lg">
-            Load a video, explore the settings and walk through the workflow. It runs in demo mode,
-            entirely in your browser.
+            {LIVE
+              ? "Upload a video, pick a preset and download the processed result. Standard Enhancement is conventional processing, not AI."
+              : "Load a video, explore the settings and walk through the workflow. It runs in demo mode, entirely in your browser."}
           </p>
           <div className="mt-9 flex flex-col justify-center gap-3 sm:flex-row">
             <Button asChild size="lg" className="bg-lime text-lime-950 shadow-none hover:bg-[#c8ff66]">

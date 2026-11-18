@@ -1,168 +1,358 @@
-# FORGE — ClipRescue (Phase 1)
+# FORGE — ClipRescue
 
-Frontend for **ClipRescue**, FORGE's AI video-enhancement product.
+**ClipRescue** is FORGE's video-enhancement product: a Next.js frontend and a
+Python backend that uploads, queues, processes and returns real video.
 
-Phase 1 is frontend-only. The interface is complete and works against a local
-**demo service**; there is no backend yet.
+> **What it does today.** The backend runs **Standard Enhancement**:
+> conventional FFmpeg processing (hqdn3d noise reduction, Lanczos 2× scaling,
+> H.264 encoding, original audio kept). **It is not AI**, and it cannot recover
+> detail that is not in the source. AI restoration on NVIDIA GPU workers is
+> designed for but not built; the UI lists it as *Not available*.
 
-> **What "demo mode" means.** Processing is simulated in the browser. No video is
-> uploaded, no AI model runs, and no enhanced file is produced. The UI says so
-> wherever it matters, and never offers a download for a file that does not exist.
+| Document | Contents |
+| --- | --- |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | How the frontend, API, queue, worker and storage fit together |
+| [`docs/DATABASE.md`](docs/DATABASE.md) | Schema, ER diagram, integrity, concurrency, retention |
+| [`docs/GPU_INTEGRATION.md`](docs/GPU_INTEGRATION.md) | GPU plan, model and licence evaluation, remaining AI work |
 
-## Run it
+## Requirements
 
-Requires Node.js 22 or newer.
+| Tool | Version | Notes |
+| --- | --- | --- |
+| Node.js | 22+ | frontend |
+| Python | 3.11+ (developed on 3.12) | backend |
+| FFmpeg and FFprobe | recent | `brew install ffmpeg`. Developed on 9.0; the Docker image has 7.1 |
+| Docker | any recent | runs Redis and PostgreSQL |
+
+No NVIDIA GPU, CUDA or CUDA Docker image is needed. Everything runs on an Apple
+Silicon Mac.
+
+## First-time setup
 
 ```bash
 npm install
 ```
 
 ```bash
+python3.12 -m venv backend/.venv && backend/.venv/bin/pip install -r backend/requirements-dev.txt
+```
+
+```bash
+cp backend/.env.example backend/.env && cp .env.example .env.local
+```
+
+## Run it
+
+Start Redis and PostgreSQL:
+
+```bash
+docker compose up -d
+```
+
+Start the API and one worker (applies database migrations first):
+
+```bash
+npm run dev:backend
+```
+
+Start the frontend:
+
+```bash
 npm run dev
 ```
 
-Open <http://localhost:3000>.
+Open <http://localhost:3000/studio>, choose an MP4, press **Process video**, and
+watch it go through the real pipeline. The result appears next to your original
+and can be downloaded.
 
-| Script              | What it does                         |
-| ------------------- | ------------------------------------ |
-| `npm run dev`       | Development server (Turbopack)       |
-| `npm run build`     | Production build                     |
-| `npm run start`     | Serve the production build           |
-| `npm run typecheck` | `tsc --noEmit`                       |
-| `npm run lint`      | ESLint                               |
-| `npm test`          | Vitest unit tests                    |
+| Service | URL |
+| --- | --- |
+| Frontend | <http://localhost:3000> |
+| API | <http://localhost:8000/api/v1> |
+| API docs (development only) | <http://localhost:8000/docs> |
+| Health | <http://localhost:8000/api/v1/health> |
+
+### Running the pieces separately
+
+```bash
+cd backend && .venv/bin/alembic upgrade head
+```
+
+```bash
+cd backend && .venv/bin/uvicorn app.main:create_app --factory --port 8000
+```
+
+```bash
+cd backend && .venv/bin/python -m app.workers.enhancement_worker
+```
+
+Run the worker command in more terminals for more workers; they coordinate
+through Redis and the database.
+
+### Without PostgreSQL
+
+Set `FORGE_DATABASE_URL=sqlite:///./var/forge.db` in `backend/.env`. Redis is
+still required for the queue.
+
+### Everything in containers
+
+```bash
+docker compose --profile app up -d --build
+```
+
+Builds a CPU image (Python + FFmpeg) and runs the API and a worker in it.
+Running natively is faster for day-to-day work on a Mac.
+
+### Demo mode
+
+Remove `NEXT_PUBLIC_FORGE_API_URL` from `.env.local` and the frontend runs
+without a backend: processing is simulated in the browser, nothing is uploaded,
+and no output is produced. Demo mode is labeled as such everywhere and never
+mixes with real jobs. If the backend is configured but unreachable, the Studio
+says so and disables processing; it does not fall back to the simulation.
+
+## Submit a test job from the command line
+
+Generate a clip:
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=size=640x360:rate=30:duration=3" -f lavfi -i "sine=frequency=440:duration=3" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest /tmp/clip.mp4
+```
+
+Upload it (the cookie jar holds your guest session):
+
+```bash
+curl -s -c /tmp/forge.jar -b /tmp/forge.jar -F "file=@/tmp/clip.mp4;type=video/mp4" http://localhost:8000/api/v1/uploads
+```
+
+Create a job with the `id` from the response:
+
+```bash
+curl -s -c /tmp/forge.jar -b /tmp/forge.jar -H "Content-Type: application/json" -d '{"uploadId":"<UPLOAD_ID>","preset":"balanced","upscaleFactor":2}' http://localhost:8000/api/v1/jobs
+```
+
+Poll it, then download the result:
+
+```bash
+curl -s -b /tmp/forge.jar http://localhost:8000/api/v1/jobs/<JOB_ID>
+```
+
+```bash
+curl -s -b /tmp/forge.jar -o /tmp/enhanced.mp4 http://localhost:8000/api/v1/jobs/<JOB_ID>/download
+```
+
+## Configuration
+
+Frontend (`.env.local`):
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_FORGE_API_URL` | Base URL of the API. Unset means demo mode. Public: compiled into the bundle |
+
+Backend (`backend/.env`, all prefixed `FORGE_`). The full list with comments is
+in [`backend/.env.example`](backend/.env.example); the ones you are most likely
+to change:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `FORGE_SECRET_KEY` | dev placeholder | Signs media URLs. Must be 32+ random characters in production |
+| `FORGE_DATABASE_URL` | SQLite file | PostgreSQL URL in `.env.example` |
+| `FORGE_REDIS_URL` | `redis://localhost:6379/0` | Queue, rate limits, worker registry |
+| `FORGE_PUBLIC_API_URL` | `http://localhost:8000` | How the browser reaches the API (used in media URLs) |
+| `FORGE_CORS_ORIGINS` | `http://localhost:3000,…` | Web origins allowed to call the API |
+| `FORGE_STORAGE_BACKEND` | `local` | `local` or `s3` |
+| `FORGE_STORAGE_ROOT`, `FORGE_WORK_DIR` | `backend/var/…` | Private storage and scratch space |
+| `FORGE_ASSET_RETENTION_HOURS` | `24` | When uploads and results are deleted |
+| `FORGE_JOB_TIMEOUT_SECONDS`, `FORGE_JOB_MAX_ATTEMPTS` | `600`, `3` | Per-attempt budget and retry limit |
+| `FORGE_AI_BACKEND` | unset | A real inference backend. Unset: AI mode stays unavailable |
+
+With `FORGE_ENVIRONMENT=production` the backend refuses to start with the
+placeholder secret or without secure cookies.
+
+## Input limits
+
+MP4 container, H.264 video, up to 100 MB, 30 seconds and 1280×720 (portrait
+720×1280 is fine). The browser checks these first to save a pointless upload;
+the server checks them again with FFprobe on the bytes it received, and the
+worker checks once more before processing. Frontend values live in
+`src/lib/config/limits.ts`, backend values in `backend/app/core/config.py`.
+
+## Data, privacy and retention
+
+- Uploads and results are stored under `backend/var/storage/` (git-ignored),
+  outside anything a web server exposes, under random keys.
+- There are no accounts. A guest-session cookie ties your browser to your jobs;
+  another browser cannot see or download them.
+- Files are deleted 24 hours after they are created, or immediately when you
+  remove a job from the Dashboard. Job metadata follows 30 days later.
+- No personal data, payment data or cryptocurrency data is stored.
+
+## Inspecting and resetting
+
+Logs are JSON lines on stderr from both processes (`npm run dev:backend` prints
+them together). Each job transition is logged with its job id.
+
+Health, queue depth and online workers:
+
+```bash
+curl -s http://localhost:8000/api/v1/health
+```
+
+A job's full history, including internal failure detail:
+
+```bash
+docker compose exec postgres psql -U forge -d forge -c "SELECT created_at, event_type, from_status, to_status, attempt, data FROM job_events ORDER BY id DESC LIMIT 20"
+```
+
+Delete expired files and metadata now:
+
+```bash
+cd backend && .venv/bin/python -m app.cli cleanup
+```
+
+Requeue or fail jobs left behind by a dead worker:
+
+```bash
+cd backend && .venv/bin/python -m app.cli recover
+```
+
+Wipe all local data (database rows, stored videos, queue):
+
+```bash
+cd backend && .venv/bin/python -m app.cli reset-dev --yes
+```
+
+Remove the containers and their volumes as well:
+
+```bash
+docker compose down -v
+```
+
+## Tests
+
+| Command | What it runs |
+| --- | --- |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | ESLint |
+| `npm test` | Vitest: frontend unit tests |
+| `npm run test:backend` | pytest: backend, with real FFmpeg |
+| `npm run test:e2e` | Playwright: Chromium against the running stack |
+| `npm run build` | Next.js production build |
+
+The backend suite is hermetic by default (SQLite, in-memory Redis, temp
+storage) and generates its test videos with FFmpeg. To run it against
+PostgreSQL and an S3-compatible store:
+
+```bash
+docker compose exec postgres psql -U forge -d forge -c "CREATE DATABASE forge_test"
+```
+
+```bash
+docker compose --profile s3 up -d
+```
+
+```bash
+cd backend && FORGE_TEST_DATABASE_URL=postgresql+psycopg://forge:forge_local_dev@localhost:5432/forge_test FORGE_TEST_S3_ENDPOINT=http://localhost:8333 .venv/bin/python -m pytest
+```
+
+The end-to-end suite needs Redis and PostgreSQL up, and Chromium installed once:
+
+```bash
+npx playwright install chromium
+```
+
+It starts the API, worker and frontend itself if they are not already running.
+
+### Results (2026-11-16, macOS, Apple Silicon)
+
+| Suite | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run lint`, `ruff check` | Pass |
+| Vitest | 66 passed |
+| pytest — SQLite, in-memory Redis, local storage | 138 passed, 2 skipped (the S3 tests) |
+| pytest — PostgreSQL 16, SeaweedFS (S3) | 140 passed |
+| Playwright — Chromium | 7 passed |
+| `npm run build` | Pass, in live mode and in demo mode |
+| Backend Docker image | Builds; FFmpeg and the standard engine available inside it |
+
+What the backend tests cover:
+
+| Area | Examples |
+| --- | --- |
+| Upload validation | wrong codec, too long, too large a frame, oversized file cut off mid-stream, non-MP4 content with an `.mp4` name, malformed MP4, empty file |
+| Job API | creation, duplicate and idempotent requests, unknown preset/scale/mode, AI mode refused, active-job limit, queue outage |
+| Processing (real FFmpeg) | full pipeline and independent FFprobe check of the download, all presets, silent clips, range requests, measured progress |
+| Failure handling | corrupt input, output failing verification, transient failure retried, retries exhausted, timeout, duplicate delivery, worker that lost its claim |
+| Cancellation | queued job, and a job cancelled while FFmpeg is running |
+| Authorization | another session and an anonymous client get 404 on every job and media route; signed URLs: valid, tampered, expired, wrong file |
+| Database integrity | foreign keys, ownership, CHECK constraints, unique indexes, concurrent claims and finalization |
+| Migrations | upgrade matches the models, downgrade, linear history |
+| Retention | expiry, purge order, files in use, storage failure, orphan sweep, dead-worker recovery |
+| AI adapter | unavailable without a backend; frame pipeline with a test double; an unenhanced result is rejected |
+
+What the Playwright suite does in a real browser: uploads a clip through the
+Studio, watches the real job, checks that the comparison shows a 640×360
+original beside a 1280×720 output playing in step, downloads the file and
+verifies it with FFprobe, then finds and removes the job on the Dashboard. It
+also covers cancelling mid-run with measured progress on screen, a clip that
+fails processing, a rejected codec, server-side enforcement when the browser is
+bypassed, an unreachable backend, and one visitor being unable to see another's
+jobs.
+
+### Not verified
+
+- **NVIDIA GPUs.** Neither GPU host was reachable. GPU detection
+  (`nvidia-smi`), a CUDA image and any inference are untested. No model exists
+  in the codebase.
+- **The forking and spawning worker classes.** macOS uses the in-process
+  worker; the Linux default was not run. The Docker image was built and its
+  engine checked, but a job was not run inside the container.
+- **Production S3 providers.** The S3 adapter was tested against SeaweedFS only.
+- **Load.** Nothing was load tested. Rate limits and quotas are unit tested, not
+  tuned.
+- **Safari, Firefox and physical phones.** Chromium only.
+- **Real-world footage.** Tests use generated clips, plus the bundled sample in
+  a manual browser pass. Phone videos with rotation metadata, variable frame
+  rates or unusual audio are handled in code but were not tested with real files.
 
 ## Routes
 
-| Route        | Purpose                                                                 |
-| ------------ | ----------------------------------------------------------------------- |
-| `/`          | Landing page: 3D hero, before/after player, features, technology, FAQ   |
-| `/studio`    | ClipRescue Studio: load a clip, choose settings, run the workflow       |
-| `/dashboard` | Enhancement jobs, their status, settings and results                    |
-| `/pricing`   | Plan structure and credit factors (no prices set, no checkout)          |
-| `/ecosystem` | FORGE roadmap and the planned `$FORGE` token                            |
+| Route | Purpose |
+| --- | --- |
+| `/` | Landing page: 3D hero, illustrative before/after player, features, FAQ |
+| `/studio` | Upload a clip, choose a preset, process it, compare and download |
+| `/dashboard` | Your jobs: status, input and output details, compare, download, remove |
+| `/pricing` | Plan structure and credit factors (no prices, no checkout) |
+| `/ecosystem` | FORGE roadmap and the planned `$FORGE` token |
 
-## What is real and what is simulated
-
-| Area                                   | Status in Phase 1                                              |
-| -------------------------------------- | -------------------------------------------------------------- |
-| File selection and drag-and-drop       | Real                                                           |
-| Format, size, duration, resolution checks | Real, run locally in the browser                            |
-| Metadata (duration, size, codec, fps)  | Real, read from the file (codec/fps parsed from the MP4)       |
-| Local preview                          | Real                                                           |
-| Presets and output-size calculation    | Real UI and maths; they drive nothing until a backend exists   |
-| Processing progress                    | **Simulated.** A timed walkthrough of the planned stages       |
-| Enhanced output and download           | **Does not exist.** The download button stays disabled         |
-| Before/after sample on `/` and in Studio | **Illustrative.** Not model output (see below)               |
-| Dashboard                              | Real UI over your own simulated runs, stored in `localStorage` |
-| Accounts, payments, wallet, token      | Not implemented                                                |
-
-Input limits: MP4 (H.264 preferred), up to 30 seconds, 100 MB and 1280×720
-(portrait 720×1280 is accepted). They are defined once in
-`src/lib/config/limits.ts`.
-
-### The sample clips
-
-`public/demo/sample-reference.mp4` and `sample-original.mp4` are rendered from one
-procedural scene by `scripts/generate-demo-clips.swift`, so they contain no
-third-party footage. The "original" is a deliberately degraded copy of the
-reference (half resolution, added grain, starved bitrate). Neither is AI output.
-
-To regenerate them (macOS, Xcode command-line tools):
-
-```bash
-swiftc -O scripts/generate-demo-clips.swift -o /tmp/forge-gen && /tmp/forge-gen public/demo
-```
-
-Passing a second directory also writes clips that each break one Studio limit
-(too long, too large, portrait), which is how the validation was browser-tested.
-
-## Connecting a backend
-
-Copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_FORGE_API_URL`. The app
-then uses `HttpEnhancementClient` instead of the demo service. That client is
-written against the planned gateway routes but has never run against a real
-server. `ARCHITECTURE.md` has the route table, the type contracts and a
-prioritised list of backend work.
+The before/after pair on the landing page is still the bundled illustrative
+sample (`public/demo/`, rendered by `scripts/generate-demo-clips.swift`), and is
+labeled as not being model output. Comparisons in the Studio and Dashboard are
+your own original and its real result.
 
 ## Project layout
 
 ```text
-src/app          routes
-src/components   ui, layout, landing, three, video, studio, dashboard
-src/features     upload, enhancement, jobs (logic and hooks)
-src/lib          api (contract + HTTP client), mock (demo service), config
-src/types        shared domain models
-scripts          demo clip generator
+src/            Next.js frontend (app, components, features, lib, types)
+e2e/            Playwright specs
+backend/app/    FastAPI app: api, core, db, schemas, services, processing, workers
+backend/migrations/   Alembic
+backend/tests/  pytest
+docs/           DATABASE.md, GPU_INTEGRATION.md
+scripts/        dev-backend.sh, generate-demo-clips.swift
+compose.yaml    Redis, PostgreSQL, optional S3 store and containerised backend
 ```
-
-See `ARCHITECTURE.md` for the boundaries and the reasoning behind them.
-
-## Verification
-
-Run on macOS against Next.js 16.4.6.
-
-**Automated:** `npm run typecheck`, `npm run lint`, `npm test` (47 tests) and
-`npm run build` all pass. Every route prerenders statically.
-
-**Browser pass** (Chromium, at 1440×900 and 375×812, against both the dev server
-and the production build):
-
-| Check                                                                 | Result |
-| --------------------------------------------------------------------- | ------ |
-| All five routes return 200; unknown routes return the 404 page        | Pass   |
-| Every link resolves; every `/#anchor` target exists                   | Pass   |
-| File selection loads a clip and shows name, size, duration, resolution, codec, fps | Pass |
-| Drag-and-drop highlights the dropzone and loads the dropped file      | Pass   |
-| `.mov` and `.txt` rejected (`UNSUPPORTED_FORMAT`)                     | Pass   |
-| 101 MB file rejected (`FILE_TOO_LARGE`) without being decoded         | Pass   |
-| Undecodable MP4 rejected (`UNREADABLE`)                               | Pass   |
-| 40 s clip rejected (`DURATION_TOO_LONG`)                              | Pass   |
-| 1920×1080 clip rejected (`RESOLUTION_TOO_LARGE`)                      | Pass   |
-| 720×1280 portrait accepted, output shown as 1440×2560                 | Pass   |
-| Replace and Remove work; the previous object URL is revoked           | Pass   |
-| Preset selection updates and is recorded on the job                   | Pass   |
-| Demo run is labeled, walks all five stages, locks settings while running | Pass |
-| Cancel mid-run returns the Studio to `READY`                          | Pass   |
-| "Simulate a failure" produces the error state at AI enhancement       | Pass   |
-| Completed run: download disabled, no `<a download>` anywhere          | Pass   |
-| Comparison player: play/pause, seek, loop, two videos within ~0.02 s  | Pass   |
-| Comparison slider: keyboard, pointer drag, side-by-side, expanded view | Pass  |
-| Dashboard: live progress, filters, cancel, remove, clear, empty state | Pass   |
-| Studio state survives navigating away and back; preview URL recreated | Pass   |
-| Mobile: no horizontal overflow on any route; menu traps focus, 48 px targets | Pass |
-| Hero without WebGL: static illustration, page fully usable            | Pass   |
-| Hero scrolled off-screen: rendering stops                             | Pass   |
-| Console on the production build                                       | Clean, apart from a `THREE.Clock` deprecation warning raised inside React Three Fiber |
-
-Not verified:
-
-- **`HttpEnhancementClient`** has no server to run against.
-- **Dashboard load-error state** is covered by a unit test and was not triggered in
-  the browser, because the demo service cannot fail to list jobs.
-- **Reduced motion.** The scene issued no draw calls after its first frame with
-  `prefers-reduced-motion` forced on, but the test browser pane was throttling
-  animation frames at the time, so treat that as indicative rather than proven.
-- **Frame rate on real devices.** Not measured, for the same reason. The scene is
-  about 60 draw calls per frame.
-- **Safari and Firefox**, and physical phones. Only Chromium was used.
-
-### Tooling notes
-
-Of the MCP servers named in the brief, only **Spline** was connected. Playwright,
-Chrome DevTools and Context7 were not available: browser testing used Claude's
-built-in browser, and library documentation came from the versions installed in
-`node_modules` (including the Next.js 16 docs that ship with the package).
-
-Spline was not used for the hero. The connected account is on the Free plan,
-whose exports include the Spline logo, and the brief asks for no badge without
-circumventing it. The hero is an original React Three Fiber scene instead.
 
 ## Known limitations
 
-- No authentication. The Dashboard shows the current browser's demo runs only.
-- Demo history is per browser (`localStorage`) and holds metadata, never video.
-- Codec and frame rate are read from the MP4 container; if that fails they show as
-  "Unknown" and the file is still accepted.
-- The H.264 preference is a warning, not a rejection, because browsers cannot
-  reliably tell whether the backend will accept another codec.
+- **Standard Enhancement is not AI.** It reduces noise and resamples. On clean
+  footage the visible difference is mostly the larger frame.
+- **Guest sessions only.** Clearing cookies loses access to your jobs. There is
+  no sign-in, and no way to recover a session.
+- **Progress** is measured only during the FFmpeg pass. Validation and
+  verification show activity without a percentage.
+- **Status updates are polled** once a second. Server-sent events would be a
+  change inside `HttpEnhancementClient` only.
+- **One processing mode is selectable.** The Studio always submits `standard`.
+- **Cancellation of a running job is cooperative** and takes about a second.
+- **No payments, credits, accounts, wallet or token.** `$FORGE` remains planned.

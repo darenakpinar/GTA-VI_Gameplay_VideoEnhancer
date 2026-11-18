@@ -8,6 +8,7 @@ import type {
   EnhancementSettings,
   JobProgress,
   JobStage,
+  ProcessingModeOption,
   UploadedVideo,
   VideoMetadata,
 } from "@/types/enhancement";
@@ -29,6 +30,7 @@ export const DEMO_STAGE_MS: Record<JobStage, number> = {
   validating: 1400,
   preparing: 2400,
   enhancing: 6800,
+  processing: 0, // Reported by the real backend only; not part of the walkthrough.
   encoding: 2800,
   finalizing: 1400,
 };
@@ -108,7 +110,17 @@ export function materialize(record: DemoRecord, now: number): EnhancementJob {
     input: record.input,
     output: record.output,
     result: null,
+    // Nothing is processed in demo mode, so there is no processing mode to name.
+    mode: null,
+    pipeline: null,
+    cancelRequested: false,
+    retryCount: 0,
+    expired: false,
     createdAt: new Date(record.startedAt).toISOString(),
+    startedAt:
+      (record.canceledAt ?? now) - record.startedAt >= DEMO_QUEUE_MS
+        ? new Date(record.startedAt + DEMO_QUEUE_MS).toISOString()
+        : null,
   } as const;
 
   const stoppedAt = record.canceledAt ?? now;
@@ -243,6 +255,10 @@ export class DemoEnhancementClient implements EnhancementApi {
   async listJobs(): Promise<EnhancementJob[]> {
     const now = Date.now();
     return this.read().map((record) => materialize(record, now));
+  }
+
+  async listModes(): Promise<ProcessingModeOption[]> {
+    return []; // No processing happens in demo mode.
   }
 
   async deleteJob(jobId: string): Promise<void> {

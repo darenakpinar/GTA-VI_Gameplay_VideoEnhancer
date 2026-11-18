@@ -88,3 +88,31 @@ describe("validateMetadata", () => {
     expect(validateMetadata(metadata({ codec: null }))).toEqual([]);
   });
 });
+
+describe("validateMetadata against a real backend", () => {
+  const hevc: VideoMetadata = {
+    fileName: "clip.mp4",
+    fileSize: 1000,
+    mimeType: "video/mp4",
+    duration: 5,
+    width: 640,
+    height: 360,
+    codec: "hvc1",
+    frameRate: 30,
+  };
+
+  it("rejects a non-H.264 clip, because the backend will", () => {
+    const issues = validateMetadata(hevc, { requireH264: true });
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ code: "CODEC_NOT_SUPPORTED", severity: "error" });
+    expect(hasErrors(issues)).toBe(true);
+  });
+
+  it("still only warns in demo mode", () => {
+    expect(validateMetadata(hevc)[0]).toMatchObject({ code: "CODEC_NOT_PREFERRED", severity: "warning" });
+  });
+
+  it("leaves an unreadable codec to the server", () => {
+    expect(validateMetadata({ ...hevc, codec: null }, { requireH264: true })).toEqual([]);
+  });
+});

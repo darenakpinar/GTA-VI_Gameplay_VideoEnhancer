@@ -1,0 +1,68 @@
+"""One small ASGI middleware: session cookie, security headers, request log."""
+
+from __future__ import annotations
+
+import logging
+import time
+from http.cookies import SimpleCookie
+
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.core.config import Settings
+
+logger = logging.getLogger("forge.http")
+
+
+def session_cookie_header(settings: Settings, token: str) -> str:
+    cookie: SimpleCookie = SimpleCookie()
+    name = settings.session_cookie_name
+    cookie[name] = token
+    cookie[name]["path"] = "/"
+    cookie[name]["max-age"] = str(settings.session_ttl_days * 24 * 3600)
+    # Not readable from JavaScript, and not sent on cross-site requests.
+    cookie[name]["httponly"] = True
+    cookie[name]["samesite"] = "Lax"
+    if settings.session_cookie_secure:
+        cookie[name]["secure"] = True
+    return cookie.output(header="").strip()
+
+
+class ResponseMiddleware:
+    def __init__(self, app: ASGIApp, settings: Settings) -> None:
+        self.app = app
+        self.settings = settings
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = time.perf_counter()
+        status_code = 500
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("Referrer-Policy", "no-referrer")
+                token = (scope.get("state") or {}).get("new_session_token")
+                if token:
+                    headers.append("Set-Cookie", session_cookie_header(self.settings, token))
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            # Path only: query strings can carry media signatures.
+            logger.info(
+                "request",
+                extra={
+                    "method": scope.get("method"),
+                    "path": scope.get("path"),
+                    "status": status_code,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                },
+            )

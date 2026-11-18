@@ -5,6 +5,7 @@ import { Reveal } from "@/components/layout/reveal";
 import { PageHero, SectionHeader } from "@/components/layout/section";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
+import { API_BASE_URL } from "@/lib/config/site";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
@@ -12,12 +13,15 @@ export const metadata: Metadata = {
   description: "How ClipRescue plans and credits are expected to work. Commercial pricing has not been set.",
 };
 
+/** True when a processing backend is configured; false in demo mode. Known at build time. */
+const LIVE = API_BASE_URL !== null;
+
 const PLANS = [
   {
     name: "Free Trial",
     audience: "For trying the product.",
     price: "Free",
-    priceNote: "Demo available now",
+    priceNote: LIVE ? "Preview available now" : "Demo available now",
     featured: false,
     features: [
       "A starter allowance of credits",
@@ -25,7 +29,7 @@ const PLANS = [
       "All three enhancement presets",
       "Before/after comparison player",
     ],
-    cta: { label: "Try the Studio demo", href: "/studio" },
+    cta: { label: LIVE ? "Try the Studio" : "Try the Studio demo", href: "/studio" },
   },
   {
     name: "Creator",
@@ -165,8 +169,8 @@ export default function PricingPage() {
               <div className="text-sm leading-relaxed">
                 <p className="font-medium text-foreground">Nothing can be purchased yet.</p>
                 <p className="mt-1 text-muted-foreground">
-                  Phase 1 has no accounts, checkout, subscriptions or payment processing. The Studio
-                  demo is free to explore and does not consume anything.
+                  There are no accounts, checkout, subscriptions or payment processing yet. The Studio{" "}
+                  {LIVE ? "preview is free to use" : "demo is free to explore"} and does not consume anything.
                 </p>
               </div>
             </div>
