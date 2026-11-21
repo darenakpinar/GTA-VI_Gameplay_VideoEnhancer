@@ -48,3 +48,10 @@ Job plus creation event, claim plus transition event, and verified output row pl
 A PostgreSQL 16 probe used 10,000 synthetic finished jobs distributed across 40 owners. The first-page ID query read eight shared buffers and returned 100 rows in 0.110 ms with a top-N sort. This measures a warm database query, excluding serialization and network latency. Existing indexes served the tested distribution.
 
 The usage command reads operational records on demand. Page-level tracking, analytics cookies and behavioral exports require a separate purpose, retention period and assessment for the deployment jurisdiction. The European Commission describes consent and withdrawal for its own first-party analytics implementation. [Europa Analytics](https://commission.europa.eu/europa-analytics_en)
+
+### Verification results
+
+- PostgreSQL 16 and SeaweedFS passed all 152 backend tests. The SQLite/local-storage run passed 150 and skipped the two S3-only tests. The backend suite uses fakeredis for deterministic queue failure injection.
+- Eight Chromium tests passed against a live FastAPI, Redis/RQ and FFmpeg worker. The gameplay browser test mocks worker availability and submission. Separate API tests exercise a fixture rendering executable.
+- All 71 frontend unit tests passed. TypeScript, ESLint and backend Ruff checks passed.
+- The portable C++ reader and FFmpeg passed 12 interoperability and worker tests. The real-weight parity test skipped because the pinned model release and reference checkout were unavailable. CUDA inference, throughput and production GPU cost require hardware qualification.
