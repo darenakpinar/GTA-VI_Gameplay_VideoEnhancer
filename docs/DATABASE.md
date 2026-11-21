@@ -355,3 +355,12 @@ Run them against PostgreSQL, where concurrent writers really do contend:
 ```bash
 cd backend && FORGE_TEST_DATABASE_URL=postgresql+psycopg://forge:forge_local_dev@localhost:5432/forge_test .venv/bin/python -m pytest
 ```
+
+
+## Attempt history and replay keys
+
+Revision 0003 exposes an internal SQL view, `processing_attempts`. Its ID is the claim event primary key. Each row links a job and attempt number to its worker, start and finish times, final stage, outcome and recorded metrics. Existing events populate the view immediately. The view uses the job event index and shares the retention of its underlying records.
+
+Revision 0004 adds `job_request_aliases` for additional keys accepted while identical settings are already processing. A digest combines the fixed-width owner UUID and key. The primary key enforces uniqueness, and the indexed job foreign key cascades on deletion. The original key remains on the job for existing clients and records. Historical alternate keys were never recorded and cannot be reconstructed.
+
+Apply migrations before rolling out writers. For 0002, inspect gameplay rows with scales outside (1, 2) and rehearse the constraint update with the deployment dataset. PostgreSQL constraint changes can block writers. SQLite uses a table rebuild. The upgrade rejects incompatible rows. Revision 0003 creates only a view, and 0004 creates an empty child table. Roll back application binaries before schema contraction. Keep 0004 during rollback once alternate keys have been accepted so their replay protection survives a forward deployment.
