@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import sys
 
@@ -17,13 +18,14 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.models import EnhancementJob, GuestSession, JobEvent, MediaAsset, Owner
 from app.db.session import session_scope
+from app.services.usage import weekly_usage
 from app.workers.maintenance import cleanup, recover_and_resend
 from app.workers.runtime import build_runtime
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["cleanup", "recover", "reset-dev"])
+    parser.add_argument("command", choices=["cleanup", "recover", "usage", "reset-dev"])
     parser.add_argument("--yes", action="store_true", help="confirm reset-dev")
     args = parser.parse_args(argv)
 
@@ -31,7 +33,10 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging(settings.log_level)
     runtime = build_runtime(settings)
 
-    if args.command == "cleanup":
+    if args.command == "usage":
+        with session_scope(runtime.sessions) as session:
+            print(json.dumps(weekly_usage(session)))
+    elif args.command == "cleanup":
         cleanup(runtime)
     elif args.command == "recover":
         print(recover_and_resend(runtime))
