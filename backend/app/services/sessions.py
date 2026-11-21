@@ -24,6 +24,15 @@ from app.db.models import GuestSession, Owner, OwnerKind
 _LAST_SEEN_RESOLUTION = timedelta(minutes=15)
 
 
+def lock_owner(session: Session, owner_id: uuid.UUID) -> None:
+    """Serialize short admission transactions for a principal."""
+    if session.get_bind().dialect.name == "sqlite":
+        # SQLite ignores FOR UPDATE. Acquire its writer lock before reading totals.
+        session.execute(update(Owner).where(Owner.id == owner_id).values(kind=Owner.kind))
+    else:
+        session.execute(select(Owner.id).where(Owner.id == owner_id).with_for_update())
+
+
 def create_guest_session(session: Session, ttl: timedelta, now: datetime | None = None) -> tuple[uuid.UUID, str]:
     """Create an owner and a session for it. Returns ``(owner_id, raw_token)``.
 

@@ -65,10 +65,11 @@ def limit(request: Request, scope: str, identity: str, maximum: int) -> None:
         ) from exc
 
 
-def optional_owner(request: Request, db: Annotated[Session, Depends(get_db)]) -> uuid.UUID | None:
+def optional_owner(request: Request, factory: Annotated[sessionmaker[Session], Depends(get_session_factory)]) -> uuid.UUID | None:
     """The authenticated owner, or None for a visitor with no (valid) session."""
     settings: Settings = request.app.state.settings
-    return sessions.resolve_owner(db, request.cookies.get(settings.session_cookie_name))
+    with session_scope(factory) as db:
+        return sessions.resolve_owner(db, request.cookies.get(settings.session_cookie_name))
 
 
 def require_owner(request: Request, owner: Annotated[uuid.UUID | None, Depends(optional_owner)]) -> uuid.UUID:
@@ -90,7 +91,7 @@ def require_owner(request: Request, owner: Annotated[uuid.UUID | None, Depends(o
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
-DbDep = Annotated[Session, Depends(get_db)]
+DbDep = Annotated[Session, Depends(get_db, scope="function")]
 FactoryDep = Annotated[sessionmaker[Session], Depends(get_session_factory)]
 StorageDep = Annotated[Storage, Depends(get_storage)]
 RedisDep = Annotated[Redis, Depends(get_redis)]

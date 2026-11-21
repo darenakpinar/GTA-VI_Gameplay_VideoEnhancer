@@ -8,7 +8,9 @@ from datetime import timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.core.errors import ApiError, not_found
@@ -18,6 +20,8 @@ from app.db.models import AssetKind, MediaAsset
 from app.db.session import session_scope
 from app.processing.probe import ProbeError, probe_video
 from app.schemas.api import UploadOut
+from app.services.quota import fits_storage_quota
+from app.services.sessions import lock_owner
 from app.services.storage import StorageError, new_storage_key
 from app.services.upload_stream import receive_upload
 from app.services.validation import ValidationFailure, validate_media
@@ -28,6 +32,15 @@ from .serializers import upload_out
 
 logger = logging.getLogger("forge.uploads")
 router = APIRouter(prefix="/uploads", tags=["uploads"])
+
+
+def _check_upload_quota(session: Session, owner_id: uuid.UUID, incoming_bytes: int, limit_bytes: int) -> None:
+    if not fits_storage_quota(session, owner_id, incoming_bytes, limit_bytes):
+        raise ApiError(
+            429,
+            "STORAGE_QUOTA_EXCEEDED",
+            "You have reached the storage limit. Remove finished jobs from your dashboard, or wait for older files to expire.",
+        )
 
 
 @router.post("", status_code=201, response_model=UploadOut)
@@ -48,17 +61,7 @@ async def create_upload(
     limit(request, "upload-ip", client_ip(request), settings.upload_rate_limit * 3)
 
     with session_scope(factory) as session:
-        stored = session.scalar(
-            select(func.coalesce(func.sum(MediaAsset.size_bytes), 0)).where(
-                MediaAsset.owner_id == owner_id, MediaAsset.purged_at.is_(None)
-            )
-        )
-    if stored is not None and stored >= settings.max_owner_storage_bytes:
-        raise ApiError(
-            429,
-            "STORAGE_QUOTA_EXCEEDED",
-            "You have reached the storage limit. Remove finished jobs from your dashboard, or wait for older files to expire.",
-        )
+        _check_upload_quota(session, owner_id, 1, settings.max_owner_storage_bytes)
 
     received = await receive_upload(request, settings.work_dir / "incoming", settings.max_upload_bytes)
     key: str | None = None
@@ -109,8 +112,15 @@ async def create_upload(
             expires_at=now + timedelta(hours=settings.asset_retention_hours),
         )
         with session_scope(factory) as session:
+            lock_owner(session, owner_id)
+            _check_upload_quota(session, owner_id, asset.size_bytes, settings.max_owner_storage_bytes)
             session.add(asset)
         key = None  # The row owns the object now.
+    except DBAPIError as exc:
+        if exc.connection_invalidated:
+            # COMMIT may have succeeded. Orphan reconciliation checks durable ownership later.
+            key = None
+        raise
     finally:
         received.path.unlink(missing_ok=True)
         if key is not None:
@@ -125,6 +135,7 @@ async def create_upload(
         "upload accepted",
         extra={
             "upload_id": str(asset.id),
+            "request_id": request.state.request_id,
             "size_bytes": asset.size_bytes,
             "duration_seconds": round(asset.duration_seconds, 3),
             "width": asset.width,

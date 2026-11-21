@@ -21,6 +21,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import islice
 from pathlib import Path
 
 from sqlalchemy import delete, exists, select, update
@@ -140,12 +141,13 @@ def sweep_orphan_objects(factory: sessionmaker[Session], storage: Storage, *, ol
     """
     cutoff = time.time() - older_than_seconds
     removed = 0
-    for key, modified in storage.iter_keys():
-        if modified > cutoff:
-            continue
+    candidates = (key for key, modified in storage.iter_keys() if modified <= cutoff)
+    while batch := list(islice(candidates, 250)):
         with session_scope(factory) as session:
-            known = session.scalar(select(MediaAsset.id).where(MediaAsset.storage_key == key))
-        if known is None:
+            known = set(session.scalars(select(MediaAsset.storage_key).where(MediaAsset.storage_key.in_(batch))))
+        for key in batch:
+            if key in known:
+                continue
             try:
                 storage.delete(key)
                 removed += 1

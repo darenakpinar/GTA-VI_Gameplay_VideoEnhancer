@@ -159,7 +159,7 @@ def test_upload_rate_limit(env: Env, client, clips):
 
 
 def test_storage_quota(env: Env, client, clips):
-    env.settings.max_owner_storage_bytes = 1
+    env.settings.max_owner_storage_bytes = clips["silent"].stat().st_size + 1
     assert upload(client, clips["silent"]).status_code == 201
     blocked = upload(client, clips["silent"])
     assert blocked.status_code == 429 and blocked.json()["code"] == "STORAGE_QUOTA_EXCEEDED"
