@@ -1,0 +1,68 @@
+// Drive the real worker through rejected media, GPU loss, and allocation failure.
+// Faults are injected into the isolated browser test context only.
+import assert from "node:assert/strict";
+import { chromium } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+const [url,valid]=process.argv.slice(2);
+if(!valid) throw Error("Expected Studio URL and a supported MP4.");
+const temp=await mkdtemp(path.join(os.tmpdir(),"forge-browser-faults-"));
+const browser=await chromium.launch({channel:"chrome"});
+try {
+  const context=await browser.newContext();
+  const page=await context.newPage();
+  // Use the Studio origin without loading its animated UI during fixture tests.
+  await page.goto(new URL("/browser-gpu/models/manifest.json",url).href);
+  await page.setContent('<input type="file">');
+  let fault=null;
+  await context.route("**/browser-gpu/gpu.mjs",async route=>{
+    const response=await route.fetch();
+    let body=await response.text();
+    if(fault) {
+      const needle="ingest(frame, slot) {";
+      assert.ok(body.includes(needle));
+      body=body.replace(needle,needle+(fault==="loss"?' device.destroy(); throw Error("GPU connection lost.");':' throw new DOMException("Allocation failed","GPUOutOfMemoryError");'));
+    }
+    await route.fulfill({response,body});
+  });
+  async function attempt(file){
+    await page.locator("input").setInputFiles(file);
+    return page.evaluate(async()=>{
+      const id=crypto.randomUUID(), worker=new Worker("/browser-gpu/worker.mjs",{type:"module"});
+      try{
+        const event=await new Promise((resolve,reject)=>{
+          worker.onerror=e=>reject(Error(e.message));
+          worker.onmessage=({data})=>{if(["Complete","Failed"].includes(data.stage)) resolve(data);};
+          worker.postMessage({id,command:"start",file:document.querySelector("input").files[0],height:720,effort:100});
+        });
+        const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle("forge-browser-renders",{create:true});
+        let scratch=false;
+        try{await dir.getFileHandle(id); scratch=true; await dir.removeEntry(id);}catch(e){if(e.name!=="NotFoundError") throw e;}
+        return {stage:event.stage,error:event.error,published:!!event.result,scratch};
+      }finally{worker.terminate();}
+    });
+  }
+  for(const [name,args,expected] of [
+    ["60",["-vf","fps=60"],/already 60/],
+    ["vfr",["-vf","select='not(eq(n,4))'","-fps_mode","vfr"],/Variable frame rate/],
+    ["hdr",["-c:v","copy","-bsf:v","h264_metadata=colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9"],/HDR/],
+    ["interlaced",["-flags","+ilme+ildct","-x264-params","tff=1"],/progressive/],
+    ["hevc",["-c:v","libx265","-tag:v","hvc1"],/H.264/],
+  ]){
+    const file=path.join(temp,name+".mp4");
+    execFileSync("ffmpeg",["-v","error","-i",valid,"-t","0.4","-an","-c:v","libx264",...args,file],{stdio:"pipe"});
+    const result=await attempt(file);
+    assert.match(result.error,expected);assert.ok(!result.published && !result.scratch);
+  }
+  for(const kind of ["loss","oom"]){
+    fault=kind;
+    const result=await attempt(valid);
+    assert.match(result.error,kind==="loss"?/lost/:/memory/); assert.ok(!result.published && !result.scratch);
+  }
+  fault=null;
+  assert.equal((await attempt(valid)).stage,"Complete");
+  console.log("Five unsupported inputs and both GPU faults passed. Retry produced a verified export.");
+} finally {await browser.close();await rm(temp,{recursive:true,force:true});}

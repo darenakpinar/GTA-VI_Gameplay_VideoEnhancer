@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -47,9 +47,21 @@ class UploadOut(ApiModel):
 class JobCreate(ApiModel):
     upload_id: uuid.UUID
     preset: str = Field(default="balanced", min_length=1, max_length=32, pattern=r"^[a-z0-9_-]+$")
-    upscale_factor: int = Field(default=2, ge=2, le=4)
+    upscale_factor: int | None = Field(default=None, strict=True, ge=1, le=4)
+    target_height: Literal[1440, 2160] | None = None
     #: Processing mode. "standard" is conventional FFmpeg processing.
     mode: str = Field(default="standard", min_length=1, max_length=32, pattern=r"^[a-z0-9_-]+$")
+
+    @field_validator("target_height", mode="before")
+    @classmethod
+    def check_target_height(cls, value: object) -> object:
+        if value is not None and (type(value) is not int or value not in (1440, 2160)):
+            raise ValueError("targetHeight must be 1440 or 2160")
+        return value
+
+    @property
+    def requested_scale(self) -> int:
+        return self.upscale_factor if self.upscale_factor is not None else (1 if self.target_height else 2)
 
 
 class ProcessingModeOut(ApiModel):
@@ -75,12 +87,20 @@ class PresetOut(ApiModel):
     detail: str
 
 
+class QualifiedInputOut(ApiModel):
+    width: int
+    height: int
+    upscale_factor: int
+    target_height: int = 0
+
+
 class EngineOut(ProcessingModeOut):
     presets: list[PresetOut]
     upscale_factors: list[int]
     pipeline: list[StageOut]
     available: bool
     unavailable_reason: str | None
+    qualified_inputs: list[QualifiedInputOut] | None = None
 
 
 class DimensionsOut(ApiModel):
@@ -124,6 +144,7 @@ class JobOut(ApiModel):
     stopped_at: str | None
     preset: str
     upscale_factor: int
+    target_height: Literal[1440, 2160] | None = None
     processing_mode: ProcessingModeOut
     #: The stages this job's engine really performs, in order.
     pipeline: list[StageOut]
@@ -154,3 +175,8 @@ class HealthOut(ApiModel):
     queue_depth: int | None
     workers_online: int
     workers: list[WorkerOut]
+
+
+class LabStatusOut(ApiModel):
+    workers_online: int | None
+    engines: list[str] | None

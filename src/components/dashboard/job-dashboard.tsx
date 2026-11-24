@@ -21,6 +21,7 @@ import {
 import { measuredProgress, OverallProgress } from "@/components/studio/processing-panel";
 import { describeMode } from "@/components/studio/result-panel";
 import { Button } from "@/components/ui/button";
+import { FrameLoader } from "@/components/ui/frame-loader";
 import { StatusPill } from "@/components/ui/status-pill";
 import { VideoComparison } from "@/components/video/video-comparison";
 import { getPreset } from "@/features/enhancement/presets";
@@ -32,6 +33,7 @@ import {
   formatCodec,
   formatDateTime,
   formatDuration,
+  formatFrameRate,
   formatResolution,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -93,6 +95,9 @@ function JobCard({
     ["Duration", formatDuration(job.input.duration)],
     ["Source", `${formatBytes(job.input.fileSize)} · ${formatCodec(job.input.codec)}`],
   ];
+  if (job.settings.mode === "gameplay" && result) {
+    facts.push(["Output frame rate", formatFrameRate(result.frameRate)]);
+  }
   if (!job.simulated) {
     facts.push(
       ["Submitted", formatDateTime(job.createdAt)],
@@ -103,7 +108,7 @@ function JobCard({
   }
 
   return (
-    <li data-testid="job-card" data-status={job.status} data-job-id={job.id} className="surface p-5">
+    <li data-agent-ledge data-testid="job-card" data-status={job.status} data-job-id={job.id} className="surface p-5">
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <span
           aria-hidden
@@ -117,14 +122,15 @@ function JobCard({
             {job.input.fileName}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            {getPreset(job.settings.preset).name} · {job.settings.scale}× upscale ·{" "}
+            {job.settings.mode === "gameplay" ? "Gameplay export" : getPreset(job.settings.preset).name}
+            {" · "}{job.settings.targetHeight ? `${job.settings.targetHeight === 2160 ? "4K" : "1440p"} upscale` : job.settings.scale === 1 ? "Original resolution" : `${job.settings.scale}× upscale`}{" · "}
             <time dateTime={job.createdAt}>{formatDateTime(job.createdAt)}</time>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {job.simulated && (
-            <StatusPill tone="lime">
+            <StatusPill tone="accent">
               <FlaskConical aria-hidden />
               Simulated
             </StatusPill>
@@ -170,9 +176,9 @@ function JobCard({
       )}
 
       {job.status === "failed" && job.error && (
-        <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs leading-relaxed text-red-800">
+        <p role="alert" className="mt-4 rounded-xl border border-red-400/30 bg-red-950/40 px-3.5 py-2.5 text-xs leading-relaxed text-red-200">
           {job.error.message}
-          <span className="mt-1 block font-mono text-red-700">{job.error.code}</span>
+          <span className="mt-1 block font-mono text-red-300">{job.error.code}</span>
         </p>
       )}
 
@@ -280,7 +286,7 @@ function Summary({ jobs }: { jobs: EnhancementJob[] }) {
   return (
     <dl data-testid="job-summary" className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
       {tiles.map(([term, value]) => (
-        <div key={term} className="surface px-4 py-3">
+        <div data-agent-ledge key={term} className="surface px-4 py-3">
           <dt className="text-xs text-muted-foreground">{term}</dt>
           <dd className="mt-1 font-mono text-2xl font-medium text-foreground tabular-nums">{value}</dd>
         </div>
@@ -292,7 +298,7 @@ function Summary({ jobs }: { jobs: EnhancementJob[] }) {
 function EmptyState({ filtered, onReset }: { filtered: boolean; onReset: () => void }) {
   return (
     <div
-      data-testid="jobs-empty"
+      data-agent-ledge data-testid="jobs-empty"
       className="flex flex-col items-center rounded-2xl border border-dashed border-border-tint bg-card/60 px-6 py-16 text-center"
     >
       <span aria-hidden className="flex size-14 items-center justify-center rounded-2xl border border-border-tint bg-card shadow-soft">
@@ -328,25 +334,31 @@ function EmptyState({ filtered, onReset }: { filtered: boolean; onReset: () => v
 
 function LoadingState() {
   return (
-    <ul aria-label="Loading jobs" aria-busy className="flex flex-col gap-4">
-      {[0, 1, 2].map((item) => (
-        <li key={item} className="surface p-5">
-          <div className="flex items-center gap-4">
-            <div className="size-11 animate-pulse-soft rounded-xl bg-secondary" />
-            <div className="flex-1 space-y-2">
-              <div className="h-3.5 w-48 max-w-full animate-pulse-soft rounded bg-secondary" />
-              <div className="h-3 w-64 max-w-full animate-pulse-soft rounded bg-secondary" />
+    <div role="status" aria-busy>
+      <div className="mb-4 flex items-center gap-3 text-sm text-muted-foreground">
+        <FrameLoader className="text-primary" />
+        Loading jobs…
+      </div>
+      <ul aria-hidden className="flex flex-col gap-4">
+        {[0, 1, 2].map((item) => (
+          <li data-agent-ledge key={item} className="surface p-5">
+            <div className="flex items-center gap-4">
+              <div className="size-11 animate-pulse-soft rounded-xl bg-secondary" />
+              <div className="flex-1 space-y-2">
+                <div className="h-3.5 w-48 max-w-full animate-pulse-soft rounded bg-secondary" />
+                <div className="h-3 w-64 max-w-full animate-pulse-soft rounded bg-secondary" />
+              </div>
             </div>
-          </div>
-          <div className="mt-5 h-12 animate-pulse-soft rounded-xl bg-secondary" />
-        </li>
-      ))}
-    </ul>
+            <div className="mt-5 h-12 animate-pulse-soft rounded-xl bg-secondary" />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
 export function JobDashboard() {
-  const { status, jobs, error, store } = useJobs();
+  const { status, jobs, error, store, nextPage } = useJobs();
   const [filter, setFilter] = useState<Filter>("all");
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -369,12 +381,12 @@ export function JobDashboard() {
   return (
     <div className="container-page pb-20">
       {IS_DEMO_MODE ? (
-        <div role="note" className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-lime-500/40 bg-lime/20 px-4 py-3">
+        <div data-agent-ledge role="note" className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-primary/40 bg-primary/20 px-4 py-3">
           <StatusPill tone="dark">
             <FlaskConical aria-hidden />
             Demo workspace
           </StatusPill>
-          <p className="min-w-0 flex-1 basis-64 text-sm leading-relaxed text-lime-950">
+          <p className="min-w-0 flex-1 basis-64 text-sm leading-relaxed text-accent-foreground">
             Jobs listed here are simulated runs you started, stored only in this browser. No accounts,
             uploads or processing are involved in demo mode.
           </p>
@@ -393,7 +405,7 @@ export function JobDashboard() {
               onClick={() => setFilter(item.id)}
               className={cn(
                 "flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors",
-                filter === item.id ? "bg-card text-foreground shadow-hairline" : "text-slate-600 hover:text-foreground",
+                filter === item.id ? "bg-card text-foreground shadow-hairline" : "text-muted-foreground hover:text-foreground",
               )}
             >
               {item.label}
@@ -423,7 +435,7 @@ export function JobDashboard() {
       </div>
 
       {actionError && (
-        <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+        <p role="alert" className="mb-4 rounded-xl border border-red-400/30 bg-red-950/40 px-4 py-3 text-sm text-red-200">
           {actionError}
         </p>
       )}
@@ -431,12 +443,12 @@ export function JobDashboard() {
       {status === "error" ? (
         <div
           role="alert"
-          data-testid="jobs-error"
-          className="flex flex-col items-center rounded-2xl border border-red-200 bg-red-50/60 px-6 py-14 text-center"
+          data-agent-ledge data-testid="jobs-error"
+          className="flex flex-col items-center rounded-2xl border border-red-400/30 bg-red-950/25 px-6 py-14 text-center"
         >
-          <AlertCircle aria-hidden className="size-7 text-red-600" />
+          <AlertCircle aria-hidden className="size-7 text-red-300" />
           <h2 className="mt-4 text-lg font-semibold text-foreground">Your jobs could not be loaded</h2>
-          <p className="mt-2 max-w-sm text-sm text-red-800">{error?.message ?? "Something went wrong."}</p>
+          <p className="mt-2 max-w-sm text-sm text-red-200">{error?.message ?? "Something went wrong."}</p>
           <Button type="button" variant="outline" className="mt-6" onClick={() => void store.load()}>
             <RefreshCw />
             Try again
@@ -458,6 +470,9 @@ export function JobDashboard() {
           ))}
         </ul>
       )}
+      {nextPage && <Button variant="outline" disabled={status === "loading"} onClick={() => void store.load(true)}>
+        Load older jobs
+      </Button>}
     </div>
   );
 }

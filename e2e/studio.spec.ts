@@ -23,7 +23,7 @@ function probe(file: string) {
 }
 
 async function loadClip(page: Page, file: string) {
-  await page.goto("/studio");
+  await page.goto("/studio/standard");
   await expect(page.getByTestId("mode-banner")).toContainText("Standard Enhancement");
   await page.locator('input[type="file"]').first().setInputFiles(file);
 }
@@ -34,6 +34,35 @@ async function jobsFromApi(page: Page) {
   expect(response.ok()).toBe(true);
   return (await response.json()) as { id: string; status: string; output: unknown; error: { code: string } | null }[];
 }
+
+test("Gameplay Studio previews 1440p output and submits it to the gameplay engine", async ({ page }) => {
+  await page.route(`${API_URL}/api/v1/engines`, (route) => route.fulfill({
+    json: [{
+      id: "gameplay", label: "Gameplay Enhancement", kind: "ai", technology: "RIFE",
+      description: "Gameplay frame interpolation.", presets: [], upscaleFactors: [1, 2], pipeline: [],
+      available: true, unavailableReason: null,
+      qualifiedInputs: [{ width: 1280, height: 720, upscaleFactor: 2 }],
+    }],
+  }));
+  // The local browser can exercise upload and inspect the requested job. The NVIDIA
+  // processing worker is covered separately and is unavailable on Apple Silicon.
+  await page.route(`${API_URL}/api/v1/jobs`, (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 503, json: { code: "WORKER_OFFLINE", message: "Test worker is offline." } })
+    : route.continue());
+  await page.goto("/studio");
+  await expect(page.getByRole("heading", { name: "GTA 6 gameplay at 60 FPS." })).toBeVisible();
+  await page.locator('input[type="file"]').first().setInputFiles(clip("slow"));
+  await expect(page.getByTestId("info-resolution")).toHaveText("1280 × 720");
+  await expect(page.getByTestId("gameplay-blocked")).toContainText("qualified GPU worker");
+  await expect(page.getByTestId("run-button")).toBeDisabled();
+
+  await page.getByRole("radio", { name: /1440p/ }).check();
+  await expect(page.getByTestId("output-dimensions")).toContainText("2560 × 1440");
+  const created = page.waitForRequest((request) => request.url().endsWith("/api/v1/jobs") && request.method() === "POST");
+  await page.getByTestId("run-button").click();
+  expect((await created).postDataJSON()).toMatchObject({ mode: "gameplay", preset: "balanced", upscaleFactor: 2 });
+  await expect(page.getByRole("region", { name: "Gameplay export" }).getByRole("alert")).toHaveText("Test worker is offline.");
+});
 
 test("a real video is uploaded, processed, compared and downloaded", async ({ page }, testInfo) => {
   await loadClip(page, clip("valid"));

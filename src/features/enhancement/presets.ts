@@ -2,7 +2,6 @@ import type {
   EnhancementPreset,
   EnhancementPresetId,
   EnhancementSettings,
-  ScaleFactor,
 } from "@/types/enhancement";
 
 export const ENHANCEMENT_PRESETS: readonly EnhancementPreset[] = [
@@ -38,8 +37,10 @@ export function getPreset(id: EnhancementPresetId): EnhancementPreset {
 export function computeOutputDimensions(
   width: number,
   height: number,
-  scale: ScaleFactor,
+  scale: number,
+  targetHeight?: number,
 ): { width: number; height: number } {
+  if (targetHeight === 1440 || targetHeight === 2160) return { width: targetHeight * 16 / 9, height: targetHeight };
   const even = (value: number) => Math.max(2, Math.round((value * scale) / 2) * 2);
   return { width: even(width), height: even(height) };
 }

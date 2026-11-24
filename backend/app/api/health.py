@@ -10,10 +10,12 @@ from sqlalchemy import text
 
 from app import __version__
 from app.db.session import session_scope
-from app.schemas.api import EngineOut, HealthOut, WorkerOut
+from app.processing.gameplay_engine import GAMEPLAY_ID, GAMEPLAY_INPUTS, UNAVAILABLE
+from app.schemas.api import EngineOut, HealthOut, LabStatusOut, QualifiedInputOut, WorkerOut
 from app.services.queue import queue_depth
 from app.services.storage import StorageError
-from app.services.workers import WorkerRecord, online_workers
+from app.services.validation import within_input_geometry
+from app.services.workers import WorkerRecord, gameplay_inputs, online_workers
 
 from .deps import EnginesDep, FactoryDep, RedisDep, SettingsDep, StorageDep
 from .serializers import engine_out
@@ -86,15 +88,25 @@ def health(
 
 
 @router.get("/engines", response_model=list[EngineOut])
-def list_engines(engines: EnginesDep, redis: RedisDep) -> list[EngineOut]:
+def list_engines(engines: EnginesDep, redis: RedisDep, settings: SettingsDep) -> list[EngineOut]:
     """Processing modes, what each one really does, and whether it can be used right now."""
     try:
-        advertised = {engine_id for worker in online_workers(redis) for engine_id in worker.engines}
+        workers = online_workers(redis)
     except RedisError:
-        advertised = set()
+        workers = []
+    advertised = {engine_id for worker in workers for engine_id in worker.engines}
 
     result = []
     for engine in engines.values():
+        if engine.info.id == GAMEPLAY_ID:
+            inputs = [
+                source for source in gameplay_inputs(workers)
+                if source in GAMEPLAY_INPUTS and within_input_geometry(source.width, source.height, settings, gameplay=True)
+            ]
+            record = engine_out(engine, available=bool(inputs), reason=UNAVAILABLE)
+            record.qualified_inputs = [QualifiedInputOut.model_validate(source) for source in inputs]
+            result.append(record)
+            continue
         if engine.info.requires_gpu:
             available = engine.info.id in advertised
             reason = engine.availability().reason or "No GPU worker for this mode is online."
@@ -102,3 +114,16 @@ def list_engines(engines: EnginesDep, redis: RedisDep) -> list[EngineOut]:
             available, reason = True, None
         result.append(engine_out(engine, available=available, reason=reason))
     return result
+
+
+@router.get("/lab/status", response_model=LabStatusOut)
+def lab_status(redis: RedisDep) -> LabStatusOut:
+    """Aggregate the expiring worker advertisements for the public Model Lab."""
+    try:
+        workers = online_workers(redis)
+    except RedisError:
+        return LabStatusOut(workers_online=None, engines=None)
+    return LabStatusOut(
+        workers_online=len(workers),
+        engines=sorted({engine for worker in workers for engine in worker.engines}),
+    )

@@ -11,9 +11,10 @@ from app.core.config import Settings
 from .ai_engine import AIEnhancementEngine, load_backend
 from .base import EnhancementEngine
 from .ffmpeg_engine import FFmpegStandardEngine
+from .gameplay_engine import GAMEPLAY_ID, GameplayEngine
 
 DEFAULT_ENGINE_ID = "standard"
-ENGINE_IDS = ("standard", "ai")
+ENGINE_IDS = ("standard", "ai", GAMEPLAY_ID)
 
 
 class UnknownEngine(KeyError):
@@ -25,6 +26,8 @@ def create_engine(engine_id: str, settings: Settings) -> EnhancementEngine:
         return FFmpegStandardEngine(settings.ffmpeg_path)
     if engine_id == "ai":
         return AIEnhancementEngine(load_backend(settings.ai_backend))
+    if engine_id == GAMEPLAY_ID:
+        return GameplayEngine(settings.gameplay_worker_path)
     raise UnknownEngine(engine_id)
 
 

@@ -1,24 +1,24 @@
-import { Grid3x3, Info, ScanLine, Waves } from "lucide-react";
+import { Grid3x3, ScanLine, Waves } from "lucide-react";
 import { Reveal } from "@/components/layout/reveal";
 import { SectionHeader } from "@/components/layout/section";
 import { VideoComparison } from "@/components/video/video-comparison";
-import { DEMO_PAIR } from "@/lib/config/demo-assets";
+import { BOULEVARD_PAIR } from "@/lib/config/demo-assets";
 
 const LOOK_FOR = [
   {
     icon: ScanLine,
     title: "Resolution",
-    body: "The left side is 640 × 360, the right 1280 × 720. Compare the caption text and the boat's rigging lines.",
+    body: "Follow the palm fronds against the skyline. Drag from the 384 × 216 copy to the 1280 × 720 reference to see their edges resolve.",
   },
   {
     icon: Waves,
     title: "Noise",
-    body: "Grain has been added to the left side. It is easiest to see in the sky and across the water.",
+    body: "Watch the shadows below the palms. Fine grain breaks up the smooth tones in the compressed copy.",
   },
   {
     icon: Grid3x3,
     title: "Compression",
-    body: "The left side is starved of bitrate, so blocks and smearing appear along ridgelines and ripples.",
+    body: "Look at the taillights and their reflections on the wet boulevard. The low-bitrate copy blends nearby shades into blocks.",
   },
 ] as const;
 
@@ -28,28 +28,23 @@ export function Showcase() {
       <SectionHeader
         eyebrow="Before and after"
         title="Drag across the frame"
-        description="Low resolution, noise and compression damage are what ClipRescue is being built to repair. This player shows the comparison view you will get for your own clips."
+        description="Move the divider across a sunset drive. Watch the neon trim, palm leaves and reflections as the scene moves."
       />
 
-      <Reveal className="mt-10">
+      <Reveal ledge className="mt-10">
         <VideoComparison
-          original={DEMO_PAIR.original}
-          enhanced={DEMO_PAIR.reference}
-          aspectRatio={DEMO_PAIR.aspectRatio}
-          badge={DEMO_PAIR.badge}
+          original={BOULEVARD_PAIR.original}
+          enhanced={BOULEVARD_PAIR.reference}
+          autoPlayWhenVisible
+          stageOnly
+          badge={BOULEVARD_PAIR.badge}
           hasAudio={false}
         />
       </Reveal>
 
-      <div
-        role="note"
-        className="mt-5 flex gap-3 rounded-2xl border border-lime-500/40 bg-lime/20 px-4 py-3.5 text-sm leading-relaxed text-lime-950"
-      >
-        <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
-        <p>
-          <strong className="font-semibold">Illustrative demo.</strong> {DEMO_PAIR.disclosure}
-        </p>
-      </div>
+      <p className="mt-6 border-l-2 border-primary/60 pl-4 text-base leading-relaxed text-accent-foreground">
+        “Follow the glow of the taillights. How far can you trace it across the wet street?”
+      </p>
 
       <ul className="mt-10 grid gap-5 md:grid-cols-3">
         {LOOK_FOR.map((item, index) => (

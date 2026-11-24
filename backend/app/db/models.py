@@ -1,12 +1,12 @@
 """Relational schema for FORGE / ClipRescue.
 
-Five tables, documented with an ER diagram in ``docs/DATABASE.md``:
+Core ownership and job tables are documented in ``docs/DATABASE.md``:
 
     owners ──< guest_sessions
        │
        ├──< media_assets  (original uploads and processed outputs)
        │
-       └──< enhancement_jobs ──< job_events
+       └──< enhancement_jobs ──< job_events and job_request_aliases
                  │  input_asset_id   → media_assets (kind = original)
                  │  output_asset_id  → media_assets (kind = processed)
 
@@ -243,7 +243,15 @@ class EnhancementJob(Base):
         CheckConstraint(f"input_asset_kind = '{AssetKind.ORIGINAL}'", name="input_is_original"),
         CheckConstraint(f"output_asset_kind = '{AssetKind.PROCESSED}'", name="output_is_processed"),
         CheckConstraint(f"status IN ({_sql_list(JobStatus)})", name="status_valid"),
-        CheckConstraint("upscale_factor BETWEEN 2 AND 4", name="upscale_factor_range"),
+        CheckConstraint(
+            "(engine = 'gameplay' AND upscale_factor IN (1, 2)) OR "
+            "(engine <> 'gameplay' AND upscale_factor BETWEEN 2 AND 4)",
+            name="upscale_factor_range",
+        ),
+        CheckConstraint(
+            "target_height = 0 OR (engine = 'gameplay' AND upscale_factor = 1 AND target_height IN (1440, 2160))",
+            name="target_height_valid",
+        ),
         CheckConstraint("progress IS NULL OR (progress >= 0 AND progress <= 1)", name="progress_range"),
         CheckConstraint("attempt_count >= 0 AND max_attempts >= 1 AND attempt_count <= max_attempts", name="attempts_range"),
         # Status must agree with the columns that describe it.
@@ -263,6 +271,7 @@ class EnhancementJob(Base):
             "engine",
             "preset",
             "upscale_factor",
+            "target_height",
             unique=True,
             postgresql_where=text(f"status IN ({_ACTIVE_SQL})"),
             sqlite_where=text(f"status IN ({_ACTIVE_SQL})"),
@@ -292,6 +301,7 @@ class EnhancementJob(Base):
     engine: Mapped[str] = mapped_column(String(32), nullable=False)
     preset: Mapped[str] = mapped_column(String(32), nullable=False)
     upscale_factor: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    target_height: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0, server_default=text("0"))
 
     # Supplied by the client; replays of the same key return the same job.
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
@@ -355,3 +365,11 @@ class JobEvent(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
 
     job: Mapped[EnhancementJob] = relationship(back_populates="events")
+
+
+class JobRequestAlias(Base):
+    """Additional idempotency keys accepted for one already-active request."""
+
+    __tablename__ = "job_request_aliases"
+    key_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("enhancement_jobs.id", ondelete="CASCADE"), index=True)

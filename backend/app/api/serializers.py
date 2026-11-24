@@ -7,7 +7,7 @@ import uuid
 from app.core.config import Settings
 from app.core.security import media_url_expiry, sign_media
 from app.db.models import TERMINAL_STATUSES, EnhancementJob, JobStatus, MediaAsset
-from app.processing.base import EnhancementEngine, StageSpec, even
+from app.processing.base import EnhancementEngine, QualifiedInput, StageSpec
 from app.schemas.api import (
     AudioOut,
     DimensionsOut,
@@ -87,6 +87,7 @@ def job_out(
     status = job.job_status
     engine = engines[job.engine]
     source = job.input_asset
+    width, height = QualifiedInput(source.width, source.height, job.upscale_factor, job.target_height).output_size
 
     output: OutputOut | None = None
     produced = job.output_asset
@@ -131,12 +132,11 @@ def job_out(
         stopped_at=stopped_at.value if stopped_at else None,
         preset=job.preset,
         upscale_factor=job.upscale_factor,
+        target_height=job.target_height or None,
         processing_mode=mode_out(engine),
         pipeline=[_stage(stage) for stage in engine.stages],
         input=upload_out(source, settings),
-        planned_output=DimensionsOut(
-            width=even(source.width * job.upscale_factor), height=even(source.height * job.upscale_factor)
-        ),
+        planned_output=DimensionsOut(width=width, height=height),
         output=output,
         error=error,
         retry_count=max(0, job.attempt_count - 1),

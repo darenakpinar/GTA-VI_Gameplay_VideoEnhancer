@@ -12,7 +12,7 @@ from redis import Redis
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import __version__
-from app.api import health, jobs, uploads
+from app.api import health, jobs, uploads, wallet
 from app.api.middleware import ResponseMiddleware
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
@@ -57,7 +57,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=["GET", "HEAD", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Accept", "Idempotency-Key"],
-        expose_headers=["Content-Range", "Accept-Ranges", "Content-Length", "Retry-After"],
+        expose_headers=["Content-Range", "Accept-Ranges", "Content-Length", "Retry-After", "X-Request-ID"],
         max_age=600,
     )
     install_error_handlers(app)
@@ -65,6 +65,7 @@ def create_app(
     api = APIRouter(prefix="/api/v1")
     api.include_router(uploads.router)
     api.include_router(jobs.router)
+    api.include_router(wallet.router)
     api.include_router(health.router)
     app.include_router(api)
     return app

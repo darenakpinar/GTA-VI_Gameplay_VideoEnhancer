@@ -125,7 +125,7 @@ def test_cancel_queued_job(env: Env, client, clips):
     assert download.status_code == 409 and download.json()["code"] == "JOB_NOT_COMPLETED"
 
 
-def test_queue_outage_fails_the_job_instead_of_stranding_it(env: Env, client, clips, monkeypatch):
+def test_queue_outage_preserves_durable_dispatch_intent(env: Env, client, clips, monkeypatch):
     from app.api import jobs as jobs_api
     from app.services.queue import QueueUnavailable
 
@@ -134,9 +134,11 @@ def test_queue_outage_fails_the_job_instead_of_stranding_it(env: Env, client, cl
 
     monkeypatch.setattr(jobs_api, "enqueue_job", down)
     response = create_job(client, _upload_id(client, clips))
-    assert response.status_code == 503 and response.json()["code"] == "QUEUE_UNAVAILABLE"
+    assert response.status_code == 201
     (job,) = client.get("/api/v1/jobs").json()
-    assert job["status"] == "FAILED" and job["error"]["code"] == "QUEUE_UNAVAILABLE" and job["error"]["retryable"]
+    assert job["status"] == "QUEUED"
+    assert response.json()["id"] == job["id"]
+
 
 
 # --- Access control ---------------------------------------------------------
@@ -244,3 +246,65 @@ def test_cors_allows_only_configured_origins(env: Env, client):
         headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"},
     )
     assert "access-control-allow-origin" not in denied.headers
+
+
+def test_ambiguous_enqueue_ack_preserves_claimed_outcome(env, client, clips, monkeypatch):
+    from app.api import jobs as api
+    from app.services.queue import QueueUnavailable, enqueue_job
+
+    def delivered(*args, **kwargs):
+        enqueue_job(*args, **kwargs)
+        from app.workers.runner import JobRunner
+
+        assert JobRunner(env.runtime, "ack-test").run(args[2], expected_attempt=0) == "completed"
+        raise QueueUnavailable("Redis acknowledgement lost")
+
+    monkeypatch.setattr(api, "enqueue_job", delivered)
+    response = create_job(client, _upload_id(client, clips), idempotency_key="lost-ack-123")
+    assert response.status_code == 201 and response.json()["status"] == "COMPLETED"
+    with session_scope(env.sessions) as session:
+        created = session.scalars(select(JobEvent).where(JobEvent.event_type == "created")).one()
+        assert created.data["request_id"] == response.headers["X-Request-ID"]
+
+
+def test_cursor_history_and_private_usage(env, client, clips):
+    from app.services.usage import weekly_usage
+
+    asset = _upload_id(client, clips)
+    first = create_job(client, asset).json()["id"]
+    second = create_job(client, asset, preset="detail").json()["id"]
+    assert [j["id"] for j in client.get("/api/v1/jobs?limit=1").json()] == [second]
+    assert [j["id"] for j in client.get(f"/api/v1/jobs?after={second}").json()] == [first]
+    other = env.client()
+    _upload_id(other, clips)
+    assert other.get(f"/api/v1/jobs?after={second}").status_code == 404
+    assert client.get("/api/v1/jobs?limit=101").status_code == 422
+    with session_scope(env.sessions) as session:
+        report = weekly_usage(session)
+    assert report["upload.completed"] == 2 and report["uploading_owners"] == 2
+    assert report["enhancement.submitted"] == [{"engine": "standard", "current_status": "QUEUED", "count": 2}]
+
+
+def test_lab_counts_live_workers_and_distinguishes_outage(env, client, monkeypatch):
+    from redis.exceptions import RedisError
+
+    url = "/api/v1/lab/status"
+    assert client.get(url).json() == {"workersOnline": 0, "engines": []}
+    publish(env.redis, WorkerRecord(worker_id="private-host", engines=["standard"]))
+    assert client.get(url).json() == {"workersOnline": 1, "engines": ["standard"]}
+
+    def unavailable(*args, **kwargs):
+        raise RedisError()
+
+    monkeypatch.setattr(env.redis, "scan_iter", unavailable)
+    assert client.get(url).json() == {"workersOnline": None, "engines": None}
+
+
+def test_alternate_key_still_replays_after_coalesced_job_finishes(env, client, clips):
+    asset = _upload_id(client, clips)
+    first = create_job(client, asset, idempotency_key="request-first").json()
+    assert create_job(client, asset, idempotency_key="request-second").json()["id"] == first["id"]
+    env.work()
+    replay = create_job(client, asset, idempotency_key="request-second")
+    assert replay.status_code == 200 and replay.json()["id"] == first["id"]
+    assert create_job(client, asset, idempotency_key="request-second", preset="detail").status_code == 409

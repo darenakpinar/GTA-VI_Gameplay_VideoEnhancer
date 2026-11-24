@@ -459,3 +459,66 @@ def _processed_asset(owner_id: uuid.UUID) -> MediaAsset:
         duration_seconds=2.0, width=640, height=360, video_codec="h264", created_at=now,
         expires_at=now + timedelta(hours=1),
     )  # fmt: skip
+
+
+def test_duplicate_delivery_cannot_claim_a_later_generation_or_skip_backoff(env: Env):
+    job_id = _queued_job(env)
+    now = utcnow()
+    with session_scope(env.sessions) as session:
+        token = job_service.claim_job(session, job_id, "a", now, expected_attempt=0)
+        assert token
+        job_service.release_for_retry(session, job_id, token, now=now, delay_seconds=60)
+        assert job_service.claim_job(session, job_id, "b", now, expected_attempt=1) is None
+        later = now + timedelta(minutes=1)
+        assert job_service.claim_job(session, job_id, "b", later, expected_attempt=0) is None
+        assert job_service.claim_job(session, job_id, "b", later, expected_attempt=1)
+
+
+def test_distinct_concurrent_submissions_share_owner_limit(env: Env):
+    from concurrent.futures import ThreadPoolExecutor
+
+    owner = env.new_owner()
+    assets = [env.new_asset(owner) for _ in range(4)]
+    barrier = threading.Barrier(len(assets))
+
+    def submit(asset):
+        barrier.wait()
+        try:
+            return job_service.create_job(env.sessions, _request(owner, asset), max_active_jobs=1)[1]
+        except job_service.TooManyActiveJobs:
+            return False
+
+    with ThreadPoolExecutor(max_workers=len(assets)) as pool:
+        assert sum(pool.map(submit, assets)) == 1
+
+
+def test_acknowledged_cancel_prevents_retry_or_publication(env: Env):
+    job_id = _queued_job(env)
+    owner = _owner_of(env, job_id)
+    with session_scope(env.sessions) as session:
+        token = job_service.claim_job(session, job_id, "worker")
+        job_service.transition(session, job_id, JobStatus.PROCESSING, claim_token=token)
+        job_service.transition(session, job_id, JobStatus.FINALIZING, claim_token=token)
+        job_service.request_cancel(session, owner, job_id)
+    with pytest.raises(job_service.CancelPending), session_scope(env.sessions) as session:
+        job_service.release_for_retry(session, job_id, token)
+    with pytest.raises(job_service.CancelPending), session_scope(env.sessions) as session:
+        job_service.complete_job(session, job_id, token, _processed_asset(owner))
+    with session_scope(env.sessions) as session:
+        job_service.transition(session, job_id, JobStatus.CANCELLED, claim_token=token)
+        assert session.get(EnhancementJob, job_id).output_asset_id is None
+
+
+def test_expired_lease_rejects_heartbeat_and_publication_before_recovery(env: Env):
+    job_id = _queued_job(env)
+    owner = _owner_of(env, job_id)
+    now = utcnow()
+    with session_scope(env.sessions) as session:
+        token = job_service.claim_job(session, job_id, "stalled", now)
+        job_service.transition(session, job_id, JobStatus.PROCESSING, claim_token=token, now=now)
+        job_service.transition(session, job_id, JobStatus.FINALIZING, claim_token=token, now=now)
+    late = now + timedelta(seconds=61)
+    with pytest.raises(job_service.ClaimLost), session_scope(env.sessions) as session:
+        job_service.heartbeat(session, job_id, token, 1.0, now=late, lease_seconds=60)
+    with pytest.raises(job_service.ClaimLost), session_scope(env.sessions) as session:
+        job_service.complete_job(session, job_id, token, _processed_asset(owner), now=late, lease_seconds=60)

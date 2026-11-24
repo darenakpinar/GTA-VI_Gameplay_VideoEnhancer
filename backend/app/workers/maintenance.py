@@ -12,9 +12,11 @@ import time
 from datetime import timedelta
 
 from redis.exceptions import RedisError
+from sqlalchemy import select
 
-from app.db.models import EnhancementJob, JobStatus
+from app.db.models import EnhancementJob, JobStatus, MediaAsset
 from app.db.session import session_scope
+from app.processing.base import QualifiedInput
 from app.services import jobs
 from app.services.queue import QueueUnavailable, enqueue_job, message_is_pending
 from app.services.retention import run_cleanup
@@ -35,24 +37,24 @@ def recover_and_resend(runtime: Runtime) -> dict[str, int]:
     settings = runtime.settings
     with session_scope(runtime.sessions) as session:
         recovered = jobs.recover_stale_jobs(session, timedelta(seconds=settings.stale_job_seconds))
-        engines = {
-            job_id: engine
-            for job_id, engine in session.execute(
-                EnhancementJob.__table__.select()
-                .with_only_columns(EnhancementJob.id, EnhancementJob.engine)
-                .where(EnhancementJob.status == JobStatus.QUEUED.value)
-            )
-        }
         waiting = jobs.waiting_jobs(session, RESEND_GRACE)
+        requeued = {item.job_id: item.attempt_count for item in recovered if item.outcome is JobStatus.QUEUED}
+        attempts = {**dict(waiting), **requeued}
+        routing = session.execute(
+            select(EnhancementJob.id, EnhancementJob.engine, EnhancementJob.upscale_factor, EnhancementJob.target_height, MediaAsset.width, MediaAsset.height)
+            .join(MediaAsset, EnhancementJob.input_asset_id == MediaAsset.id)
+            .where(EnhancementJob.id.in_(attempts), EnhancementJob.status == JobStatus.QUEUED.value)
+        ).all()
 
     resent = 0
-    requeued = {item.job_id: item.attempt_count for item in recovered if item.outcome is JobStatus.QUEUED}
-    for job_id, attempt_count in {**dict(waiting), **requeued}.items():
+    for job_id, engine_id, scale, target_height, width, height in routing:
+        attempt_count = attempts[job_id]
         try:
             if message_is_pending(runtime.redis, job_id, attempt_count):
                 continue
             if enqueue_job(
-                runtime.redis, settings, job_id, engine_id=engines.get(job_id, "standard"), attempt_count=attempt_count
+                runtime.redis, settings, job_id, engine_id=engine_id, attempt_count=attempt_count,
+                source=QualifiedInput(width, height, scale, target_height),
             ):
                 resent += 1
         except (QueueUnavailable, RedisError):

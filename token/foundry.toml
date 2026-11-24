@@ -1,0 +1,8 @@
+[profile.default]
+src = "contracts"
+solc = "0.8.30"
+evm_version = "shanghai"
+optimizer = true
+optimizer_runs = 200
+libs = ["node_modules"]
+remappings = ["@openzeppelin/contracts/=node_modules/@openzeppelin/contracts/"]

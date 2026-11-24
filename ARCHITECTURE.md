@@ -7,13 +7,7 @@ that really processes video.
 - **Backend** (`backend/`): a FastAPI API, a PostgreSQL schema, a Redis/RQ job
   queue and a worker that runs FFmpeg.
 
-What the backend does today is **Standard Enhancement**: conventional FFmpeg
-filtering (noise reduction and Lanczos 2× scaling). It is not AI, and nothing
-in the product says it is. AI restoration on NVIDIA GPU workers is designed for
-but not implemented; see [`docs/GPU_INTEGRATION.md`](docs/GPU_INTEGRATION.md).
-
-Related documents: [`docs/DATABASE.md`](docs/DATABASE.md) (schema, integrity,
-concurrency, retention) and [`README.md`](README.md) (setup and test results).
+Standard Enhancement runs conventional FFmpeg filters. Gameplay processing uses an independently deployed RIFE worker when a qualified profile is online. The generic AI restoration adapter requires a configured inference backend. The current audit records the schema, transaction boundaries, deployment sequence and validation evidence. [Backend audit](docs/BACKEND_AUDIT.md) · [Database](docs/DATABASE.md) · [GPU integration](docs/GPU_INTEGRATION.md)
 
 ## System overview
 
@@ -231,7 +225,7 @@ later runs with other settings. Each click sends a fresh `Idempotency-Key`.
 
 Selecting a file runs entirely in the browser:
 
-1. `validateFile` — type/extension, empty file, 100 MB limit. Stops here on failure,
+1. `validateFile` — type/extension, empty file, 300 MB limit. Stops here on failure,
    so an oversized or non-MP4 file is never decoded.
 2. `inspectVideo` — a detached `<video>` reads duration and frame size, while
    `readMp4Info` parses the `moov` box for codec fourcc and frame rate (neither is
@@ -248,6 +242,39 @@ that effect's cleanup, so the URL is released on replace, on remove and on unmou
 
 Limits live in `lib/config/limits.ts` and are reused by the dropzone, the validator
 and the FAQ copy.
+
+### Browser GPU rendering (Gameplay Studio, behind a flag)
+
+With `NEXT_PUBLIC_BROWSER_GPU=1` at build time, Gameplay Studio offers
+**Use my GPU** next to **Render in the cloud**. The plan and qualification
+rules are in [docs/BROWSER_GPU_RENDERING.md](docs/BROWSER_GPU_RENDERING.md).
+
+- **No backend.** A local run never calls `/api/v1`: no upload, no job row, no
+  guest session, no request log. Read endpoints that Studio calls anyway (`GET
+  /engines`, `GET /jobs`) use `optional_owner`, so they create no rows either.
+  The free 30-second local limit is enforced in the browser only. It is not an
+  access control, because the work runs on the visitor's own hardware.
+- **What the server does see:** ordinary static GETs from `/browser-gpu/`,
+  including the model package for the selected input size. A web server or CDN
+  access log can therefore show that an IP fetched the 720p or 1080p model,
+  never anything about the clip.
+- **Assets** (`public/browser-gpu/`): `worker.mjs`, `gpu.mjs`, `media.mjs`,
+  `timing.mjs`; `vendor/` (ONNX Runtime Web and Mediabunny, copied from
+  `node_modules` by `scripts/browser-gpu/prepare.mjs` on `predev`/`prebuild`
+  and git-ignored); `models/` (`<sha256>.onnx.gz` packages plus
+  `manifest.json`, built by `interpolation/export_browser.py`).
+- **Caching** (`next.config.ts` `headers()`): model packages are named by their
+  digest and served `immutable` for one year, as `application/octet-stream`
+  (the worker gunzips them itself, so they must never be sent with
+  `Content-Encoding: gzip`). Everything else under `/browser-gpu/`, including
+  `manifest.json`, is `no-cache` and revalidated by ETag, so a deploy can't mix
+  scripts and runtime files from two releases.
+- **Cloud fallback** uses the ordinary `GET /engines` gameplay record. Its
+  `qualifiedInputs` list `(width, height, upscaleFactor, targetHeight)`. 720p→1440p
+  appears as `upscaleFactor: 2, targetHeight: 0`, and the other targets as
+  `upscaleFactor: 1` with a `targetHeight`. Cloud accepts 30, 29.97, 60 and
+  59.94 FPS for every profile. Cloud is free only up to `FREE_CLIP_SECONDS`
+  (10 s); longer cloud runs need holder access (`GET /wallet/policy`).
 
 ### Next.js 16 note: routes are hidden, not unmounted
 
@@ -332,8 +359,8 @@ are written for end users and never contain paths, SQL or FFmpeg output.
 ### Upload path
 
 1. The body is parsed as it arrives (`services/upload_stream.py`), not buffered:
-   at most 100 MB of file content is written, the first bytes must look like an
-   MP4, and memory use is one network chunk.
+   at most 300 MB of file content is written by default, the first bytes must
+   look like an MP4, and memory use is one network chunk.
 2. The file goes to a scratch directory under a generated name. The client's
    file name is never used to build a path; it is reduced to a display name.
 3. FFprobe inspects the stream with the MP4 demuxer forced and protocols limited
@@ -396,7 +423,7 @@ the forking worker. `FORGE_WORKER_CLASS` overrides the choice.
 through an `EngineContext`. An engine knows nothing about HTTP, the database,
 the queue or storage.
 
-**`FFmpegStandardEngine`** — the only engine that can run today. One pass:
+**`FFmpegStandardEngine`** runs in one pass:
 
 ```text
 decode ─> hqdn3d ─> scale 2× (Lanczos) ─> [unsharp] ─> libx264 CRF 18, yuv420p, +faststart
@@ -447,11 +474,7 @@ sharing only a bucket.
 
 ### Multiple workers and the two GPUs
 
-Any number of worker processes can run against the same Redis and database
-today; claims make that safe. For the two GPU hosts the remaining pieces are a
-bucket for storage, a model, a CUDA image and capability routing
-(`queue_name_for` returns one queue for now). The plan, the model evaluation and
-the licensing questions are in [`docs/GPU_INTEGRATION.md`](docs/GPU_INTEGRATION.md).
+Standard workers consume the CPU queue. AI restoration has a dedicated engine queue. Gameplay workers subscribe to queues for their qualified dimensions and scale, then recheck capacity before claiming. Multi-host workers need shared private storage. Each worker process handles one job at a time. See the [native worker qualification procedure](interpolation/README.md).
 
 ### Billing and `$FORGE`
 

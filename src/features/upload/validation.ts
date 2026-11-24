@@ -1,4 +1,4 @@
-import { UPLOAD_LIMITS } from "@/lib/config/limits";
+import { supportsGameplayUpscaling, UPLOAD_LIMITS } from "@/lib/config/limits";
 import { formatBytes, formatCodec, formatDuration, formatResolution } from "@/lib/format";
 import type { VideoMetadata } from "@/types/enhancement";
 
@@ -55,11 +55,13 @@ export function validateFile(file: Pick<File, "name" | "type" | "size">): Valida
 }
 
 export interface MetadataRules {
+  gameplay?: boolean;
   /**
    * The backend only accepts H.264, so against a real backend another codec
    * is an error. In demo mode nothing is processed and it stays a warning.
    */
   requireH264?: boolean;
+  qualifiedSizes?: readonly { width: number; height: number }[];
 }
 
 /** Checks that need the inspected metadata. */
@@ -79,7 +81,9 @@ export function validateMetadata(metadata: VideoMetadata, rules: MetadataRules =
 
   const longEdge = Math.max(width, height);
   const shortEdge = Math.min(width, height);
-  if (longEdge > UPLOAD_LIMITS.maxLongEdge || shortEdge > UPLOAD_LIMITS.maxShortEdge) {
+  const qualified = (rules.gameplay && supportsGameplayUpscaling(width, height)) ||
+    rules.qualifiedSizes?.some((size) => size.width === width && size.height === height);
+  if (!qualified && (longEdge > UPLOAD_LIMITS.maxLongEdge || shortEdge > UPLOAD_LIMITS.maxShortEdge)) {
     issues.push({
       code: "RESOLUTION_TOO_LARGE",
       severity: "error",

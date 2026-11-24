@@ -191,6 +191,16 @@ describe("HttpEnhancementClient", () => {
     expect(job.status).toBe("queued");
   });
 
+  it.each([1, 2] as const)("submits gameplay with output scale %i", async (scale) => {
+    const processingMode = { id: "gameplay", label: "Gameplay", kind: "ai", technology: "RIFE", description: "" } as const;
+    fetchMock.mockResolvedValue(respond(wireJob({ processingMode, upscaleFactor: scale }), 201));
+    const job = await client.createJob({ videoId: upload.id, settings: { mode: "gameplay", preset: "balanced", scale } });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      uploadId: upload.id, mode: "gameplay", preset: "balanced", upscaleFactor: scale,
+    });
+    expect(job.settings).toEqual({ mode: "gameplay", preset: "balanced", scale });
+  });
+
   it("uses the documented routes", async () => {
     fetchMock.mockImplementation(async (url: string) =>
       url.endsWith("/jobs") ? respond([wireJob()]) : url.endsWith("/engines") ? respond([]) : respond(wireJob()),

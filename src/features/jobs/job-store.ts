@@ -7,9 +7,10 @@ export interface JobsState {
   status: "idle" | "loading" | "ready" | "error";
   jobs: EnhancementJob[];
   error: APIError | null;
+  nextPage: string | null;
 }
 
-const INITIAL: JobsState = { status: "idle", jobs: [], error: null };
+const INITIAL: JobsState = { status: "idle", jobs: [], error: null, nextPage: null };
 
 /**
  * Client-side cache of enhancement jobs, shared by the Studio and Dashboard.
@@ -33,12 +34,17 @@ export class JobStore {
   };
 
   /** Fetch history. Called on mount by any view that shows jobs. */
-  async load(): Promise<void> {
+  async load(append = false): Promise<void> {
     if (this.state.status === "loading") return;
+    const after = append ? this.state.nextPage : null;
+    if (append && !after) return;
     this.set({ ...this.state, status: "loading", error: null });
     try {
-      const jobs = await this.api.listJobs();
-      this.set({ status: "ready", jobs, error: null });
+      const page = after ? await this.api.listJobs(after) : await this.api.listJobs();
+      const known = new Set(this.state.jobs.map((job) => job.id));
+      const jobs = append ? [...this.state.jobs, ...page.filter((job) => !known.has(job.id))] : page;
+      const nextPage = this.api.mode === "live" && page.length === 100 ? page[page.length - 1].id : null;
+      this.set({ status: "ready", jobs, error: null, nextPage });
       jobs.filter(isActive).forEach((job) => this.watch(job.id));
     } catch (cause) {
       this.set({ ...this.state, status: "error", error: toApiError(cause) });
@@ -72,6 +78,7 @@ export class JobStore {
     }
     if (!job) {
       const uploaded = await this.api.uploadVideo(file, metadata, {
+        mode: settings.mode,
         onProgress: options.onUploadProgress,
         signal: options.signal,
       });

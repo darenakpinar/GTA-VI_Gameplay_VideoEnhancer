@@ -36,7 +36,23 @@ def looks_like_mp4(head: bytes) -> bool:
     return len(head) >= 8 and head[4:8] in _MP4_LEADING_BOXES
 
 
-def validate_media(info: MediaInfo, settings: Settings) -> None:
+def within_input_geometry(width: int, height: int, settings: Settings, *, gameplay: bool = False) -> bool:
+    return (gameplay and (width, height) == (1920, 1080)) or (
+        max(width, height) <= settings.max_long_edge and min(width, height) <= settings.max_short_edge
+    )
+
+
+def validate_geometry(width: int, height: int, settings: Settings, *, gameplay: bool = False) -> None:
+    if not within_input_geometry(width, height, settings, gameplay=gameplay):
+        raise ValidationFailure(
+            "RESOLUTION_TOO_LARGE",
+            f"This video is {width}×{height}. "
+            f"The limit is {settings.max_long_edge}×{settings.max_short_edge} (or the portrait equivalent).",
+            {"width": width, "height": height, "maxLongEdge": settings.max_long_edge, "maxShortEdge": settings.max_short_edge},
+        )
+
+
+def validate_media(info: MediaInfo, settings: Settings, *, gameplay: bool = False) -> None:
     if "mp4" not in info.container.split(","):
         raise ValidationFailure("UNSUPPORTED_FORMAT", "Only MP4 videos are supported.", status_code=415)
 
@@ -56,19 +72,7 @@ def validate_media(info: MediaInfo, settings: Settings) -> None:
             {"durationSeconds": round(info.duration_seconds, 3), "maxDurationSeconds": limit},
         )
 
-    long_edge, short_edge = max(info.width, info.height), min(info.width, info.height)
-    if long_edge > settings.max_long_edge or short_edge > settings.max_short_edge:
-        raise ValidationFailure(
-            "RESOLUTION_TOO_LARGE",
-            f"This video is {info.width}×{info.height}. "
-            f"The limit is {settings.max_long_edge}×{settings.max_short_edge} (or the portrait equivalent).",
-            {
-                "width": info.width,
-                "height": info.height,
-                "maxLongEdge": settings.max_long_edge,
-                "maxShortEdge": settings.max_short_edge,
-            },
-        )
+    validate_geometry(info.width, info.height, settings, gameplay=gameplay and not info.rotation)
 
     if info.frame_rate is not None and info.frame_rate > MAX_FRAME_RATE:
         raise ValidationFailure(

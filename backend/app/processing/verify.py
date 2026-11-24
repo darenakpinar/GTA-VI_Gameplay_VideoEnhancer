@@ -47,7 +47,9 @@ def decode_check(path: Path, *, ffmpeg_path: str, timeout_seconds: float) -> Non
         raise _reject("output is not fully decodable", stderr=errors[-2000:], returncode=completed.returncode)
 
 
-def verify_output(ctx: EngineContext, *, expected_codec: str = "h264", decode_timeout_seconds: float = 120) -> MediaInfo:
+def verify_output(
+    ctx: EngineContext, *, expected_codec: str = "h264", decode_timeout_seconds: float = 120, check_decode: bool = True,
+) -> MediaInfo:
     """Check the output file against the input and the job's settings.
 
     * the file exists, is not empty and is a readable MP4
@@ -97,5 +99,6 @@ def verify_output(ctx: EngineContext, *, expected_codec: str = "h264", decode_ti
     elif info.audio is not None:
         raise _reject("output has an audio track the input did not have")
 
-    decode_check(path, ffmpeg_path=ctx.ffmpeg_path, timeout_seconds=decode_timeout_seconds)
+    if check_decode:
+        decode_check(path, ffmpeg_path=ctx.ffmpeg_path, timeout_seconds=decode_timeout_seconds)
     return info

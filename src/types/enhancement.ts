@@ -32,12 +32,16 @@ export interface EnhancementPreset {
   description: string;
 }
 
-/** Output scale factors. Phase 1 exposes 2× only. */
-export type ScaleFactor = 2;
+export type ScaleFactor = 1 | 2;
+export type GameplayTargetHeight = 1440 | 2160;
+export type StudioMode = "standard" | "gameplay";
 
 export interface EnhancementSettings {
   preset: EnhancementPresetId;
   scale: ScaleFactor;
+  targetHeight?: GameplayTargetHeight;
+  /** Older saved settings implicitly use Standard Enhancement. */
+  mode?: StudioMode;
 }
 
 /**
@@ -76,6 +80,7 @@ export interface ProcessingModeOption extends ProcessingMode {
   presets: { id: string; label: string; detail: string }[];
   available: boolean;
   unavailableReason: string | null;
+  qualifiedInputs?: { width: number; height: number; upscaleFactor: number; targetHeight?: number }[] | null;
 }
 
 export type EnhancementStatus = "queued" | "processing" | "completed" | "failed" | "canceled";

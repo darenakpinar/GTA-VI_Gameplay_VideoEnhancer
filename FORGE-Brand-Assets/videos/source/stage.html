@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FORGE intro stage</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@500&display=block" rel="stylesheet">
+<style>
+  :root { --bg: #0a090c; --fg: #f4f6ef; --primary: #d5b4ff; --muted: #a8aeaa; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); font-family: Geist, system-ui, sans-serif; }
+  #bg { position: absolute; inset: 0;
+    background:
+      radial-gradient(ellipse 70% 60% at 50% 45%, rgb(213 180 255 / 14%), transparent 70%),
+      radial-gradient(ellipse 45% 40% at 88% 105%, rgb(255 79 216 / 12%), transparent 70%),
+      radial-gradient(ellipse 45% 40% at 8% -5%, rgb(155 60 255 / 12%), transparent 70%),
+      var(--bg); }
+  #grid { position: absolute; inset: 0;
+    background-image: linear-gradient(to right, rgb(213 180 255 / 5%) 1px, transparent 1px), linear-gradient(to bottom, rgb(213 180 255 / 5%) 1px, transparent 1px);
+    background-size: 64px 64px; mask-image: radial-gradient(ellipse 75% 70% at 50% 50%, #000 20%, transparent 80%); }
+  #cam { position: absolute; left: 160px; top: 90px; width: 1600px; height: 900px; transform-origin: 50% 50%; will-change: transform; }
+  #device { position: absolute; inset: 0; border-radius: 18px; overflow: hidden; background: #0d0f10;
+    border: 1px solid rgb(244 246 239 / 12%);
+    box-shadow: 0 40px 120px rgb(0 0 0 / 60%), 0 0 90px rgb(213 180 255 / 13%); }
+  #site { width: 1920px; height: 1080px; border: 0; transform: scale(0.833333); transform-origin: 0 0; display: block; }
+
+  #cursor { position: absolute; left: 0; top: 0; width: 34px; height: 34px; z-index: 20; pointer-events: none; opacity: 0; transition: opacity .3s;
+    filter: drop-shadow(0 5px 10px rgb(0 0 0 / 55%)); }
+  .ripple { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; border: 2px solid var(--primary);
+    z-index: 19; pointer-events: none; animation: rip .6s ease-out forwards; }
+  @keyframes rip { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.7); opacity: 0; } }
+
+  #caption { position: absolute; left: 216px; bottom: 136px; z-index: 15; max-width: 1100px; padding: 18px 26px 20px; border-radius: 16px;
+    background: rgb(10 9 12 / 74%); backdrop-filter: blur(14px); border: 1px solid rgb(244 246 239 / 10%);
+    font-weight: 600; font-size: 40px; line-height: 1.12; letter-spacing: -0.025em; color: var(--fg);
+    opacity: 0; transform: translateY(18px); transition: opacity .3s, transform .4s cubic-bezier(.2,.7,.2,1); }
+  #caption.on { opacity: 1; transform: none; }
+  #caption em { font-style: normal; color: var(--primary); }
+  #caption small { display: block; margin-bottom: 10px; font-family: "Geist Mono", monospace; font-weight: 500; font-size: 14px;
+    letter-spacing: .2em; text-transform: uppercase; color: var(--primary); }
+
+  /* Overlays must never swallow the scripted mouse events meant for the site frame. */
+  #fade, .card, #caption, #bg, #grid { pointer-events: none; }
+  #fade { position: absolute; inset: 0; z-index: 30; background: var(--bg); opacity: 1; transition: opacity .35s ease; }
+
+  .card { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 34px;
+    opacity: 0; transition: opacity .45s ease;
+    background: radial-gradient(ellipse 60% 55% at 50% 47%, rgb(213 180 255 / 16%), transparent 70%), var(--bg); }
+  .card.on { opacity: 1; }
+  .card .grid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgb(213 180 255 / 5%) 1px, transparent 1px), linear-gradient(to bottom, rgb(213 180 255 / 5%) 1px, transparent 1px);
+    background-size: 64px 64px; mask-image: radial-gradient(ellipse 55% 50% at 50% 50%, #000 15%, transparent 75%); }
+  .wm { position: relative; height: 150px; opacity: 0; transform: scale(.9); filter: drop-shadow(0 0 46px rgb(213 180 255 / 38%));
+    transition: opacity .55s, transform 1.2s cubic-bezier(.16,.8,.2,1); }
+  .card.on .wm { opacity: 1; transform: none; }
+  .line { position: relative; font-size: 46px; font-weight: 600; line-height: 1.15; letter-spacing: -0.03em; color: var(--fg); text-align: center;
+    opacity: 0; transform: translateY(16px); transition: opacity .55s .3s, transform .6s .3s cubic-bezier(.2,.7,.2,1); }
+  .line em { font-style: normal; color: var(--primary); }
+  .card.on .line { opacity: 1; transform: none; }
+  .kicker { position: relative; font-family: "Geist Mono", monospace; font-weight: 500; font-size: 16px; letter-spacing: .24em; text-transform: uppercase; color: var(--muted);
+    opacity: 0; transition: opacity .9s 1.3s; }
+  .card.on .kicker { opacity: 1; }
+  .cta { position: relative; padding: 16px 30px; border-radius: 999px; background: var(--primary); color: #201329; font-weight: 600; font-size: 24px;
+    opacity: 0; transform: translateY(12px); transition: opacity .5s .5s, transform .5s .5s cubic-bezier(.2,.7,.2,1); }
+  .card.on .cta { opacity: 1; transform: none; }
+  .legal { position: absolute; bottom: 44px; font-size: 15px; color: rgb(168 174 170 / 75%); opacity: 0; transition: opacity .5s .7s; }
+  .card.on .legal { opacity: 1; }
+</style>
+</head>
+<body>
+  <div id="bg"></div><div id="grid"></div>
+  <div id="cam"><div id="device"><iframe id="site" src="about:blank"></iframe></div></div>
+  <svg id="cursor" viewBox="0 0 24 24"><path d="M4 2.5 19.5 12 12.4 13.6 9.2 20.5Z" fill="#fff" stroke="#0a090c" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  <div id="caption"></div>
+  <div id="fade"></div>
+
+  <section id="title" class="card">
+    <div class="grid"></div>
+    <img class="wm" src="file:///Users/darenakpinar/Developer/Video_Enhancer/FORGE-Brand-Assets/logos/wordmark-block/forge-wordmark-outlined.svg" alt="FORGE">
+    <p class="line">AI-powered enhancement ecosystem<br><em>built for GTA VI.</em></p>
+  </section>
+
+  <section id="end" class="card">
+    <div class="grid"></div>
+    <img class="wm" src="file:///Users/darenakpinar/Developer/Video_Enhancer/FORGE-Brand-Assets/logos/wordmark-block/forge-wordmark-outlined.svg" alt="FORGE" style="height:120px">
+    <p class="line"><em>GTA VI in 4K at 60 FPS.</em></p>
+    <p class="cta">Try Gameplay Studio</p>
+    <p class="legal">Not affiliated with Rockstar Games or Take-Two Interactive.</p>
+  </section>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  let camTransform = "none";
+  window.stage = {
+    fade(on) { $("fade").style.opacity = on ? 1 : 0; },
+    card(id, on) { $(id).classList.toggle("on", on); },
+    caption(html) {
+      const c = $("caption");
+      if (!html) { c.classList.remove("on"); return; }
+      c.innerHTML = html; c.classList.add("on");
+    },
+    cam(transform, ms, easing = "cubic-bezier(.45,.05,.35,1)") {
+      const anim = $("cam").animate([{ transform: camTransform }, { transform }], { duration: ms, easing, fill: "forwards" });
+      camTransform = transform;
+      return anim.finished;
+    },
+    cursor(x, y, visible = true) {
+      const c = $("cursor");
+      c.style.transform = `translate(${x - 6}px, ${y - 3}px)`;
+      c.style.opacity = visible ? 1 : 0;
+    },
+    hideCursor() { $("cursor").style.opacity = 0; },
+    ripple(x, y) {
+      const r = document.createElement("div");
+      r.className = "ripple"; r.style.left = x + "px"; r.style.top = y + "px";
+      document.body.appendChild(r); setTimeout(() => r.remove(), 700);
+    },
+  };
+</script>
+</body>
+</html>

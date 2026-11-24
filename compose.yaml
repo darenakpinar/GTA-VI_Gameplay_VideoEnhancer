@@ -77,9 +77,36 @@ services:
     profiles: ["app"]
     build: ./backend
     command: ["python", "-m", "app.workers.enhancement_worker"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      FORGE_WORKER_ROLE: cpu
     volumes:
       - media-data:/data
+    depends_on:
+      redis: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+
+  worker-gpu:
+    profiles: ["gpu"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.gameplay
+    environment:
+      <<: *backend-env
+      FORGE_IMAGE_DIGEST: ${FORGE_IMAGE_DIGEST:-}
+    volumes:
+      - media-data:/data
+      - ${FORGE_MODEL_DIR:-./models}:/models:ro
+      - ${FORGE_QUALIFICATION_DIR:-./qualifications}:/qualifications:ro
+      - gpu-reports:/reports
+    deploy:
+      replicas: 1
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0"]
+              capabilities: [gpu]
     depends_on:
       redis: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -89,3 +116,4 @@ volumes:
   postgres-data:
   s3-data:
   media-data:
+  gpu-reports:

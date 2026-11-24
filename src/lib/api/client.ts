@@ -4,11 +4,13 @@ import type {
   EnhancementJob,
   EnhancementResult,
   ProcessingModeOption,
+  StudioMode,
   UploadedVideo,
   VideoMetadata,
 } from "@/types/enhancement";
 
 export interface UploadOptions {
+  mode?: StudioMode;
   /** Called with 0–1 as bytes are transferred. */
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
@@ -51,7 +53,7 @@ export interface EnhancementApi {
   getResult(jobId: string): Promise<EnhancementResult | null>;
 
   /** Enhancement history for the current user, newest first. */
-  listJobs(): Promise<EnhancementJob[]>;
+  listJobs(after?: string): Promise<EnhancementJob[]>;
 
   /** Remove a finished job from the history. */
   deleteJob(jobId: string): Promise<void>;

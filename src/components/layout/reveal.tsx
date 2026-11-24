@@ -6,16 +6,18 @@ import { cn } from "@/lib/utils";
 interface RevealProps {
   children: React.ReactNode;
   className?: string;
+  ledge?: boolean;
   /** Seconds to wait after entering the viewport. */
   delay?: number;
   as?: "div" | "li" | "section";
 }
 
 /** Fades content up the first time it scrolls into view. */
-export function Reveal({ children, className, delay = 0, as = "div" }: RevealProps) {
+export function Reveal({ children, className, delay = 0, ledge = false, as = "div" }: RevealProps) {
   const Component = motion[as];
   return (
     <Component
+      data-agent-ledge={ledge || undefined}
       className={cn(className)}
       initial={{ opacity: 0, y: 18 }}
       whileInView={{ opacity: 1, y: 0 }}

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FORGE X header v2b (GTA VI, full-bleed)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&family=Geist+Mono:wght@500&display=block" rel="stylesheet">
+<style>
+  /* Site tokens from src/app/theme.css */
+  :root {
+    --background: #0d0f10;
+    --foreground: #f4f6ef;
+    --muted: #b9bfba;
+    --primary: #d5b4ff;
+    --graphite: #111827;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1500px; height: 500px; background: var(--background); overflow: hidden; }
+  .banner { position: relative; width: 1500px; height: 500px; overflow: hidden; background: var(--background); }
+
+  /* Art: Studio hero (after-midnight), mirrored so the car runs left of centre. */
+  /* B variant: the art fills the whole banner. */
+  .art-frame { position: absolute; left: -120px; top: -232px; width: 1620px; height: 912px; }
+  .art-frame img {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    transform: scaleX(-1);
+  }
+  .crisp { filter: saturate(1.08) contrast(1.06); }
+  /* Comparison: the source side, clipped to the left of the divider (banner x = 430). */
+  .source { position: absolute; inset: 0; clip-path: inset(0 calc(1620px - 550px) 0 0); }
+  .source .ghost { opacity: 0.2; translate: 12px 0; }
+
+  /* No panel: only a soft local falloff behind the copy and light edge vignettes. */
+  .shade {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(ellipse 560px 300px at 1185px 250px, rgb(10 9 14 / 62%), rgb(10 9 14 / 30%) 55%, transparent 100%),
+      linear-gradient(0deg, rgb(13 15 16 / 45%) 0%, transparent 30%),
+      linear-gradient(180deg, rgb(13 15 16 / 30%) 0%, transparent 22%);
+  }
+
+  /* Divider and handle: same as components/video/video-comparison.tsx. */
+  .divider { position: absolute; left: 429px; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgb(15 23 42 / 25%), 0 0 18px rgb(213 180 255 / 35%); }
+  .handle {
+    position: absolute; left: 430px; top: 318px; translate: -50% -50%;
+    width: 46px; height: 46px; border-radius: 999px; background: #fff; color: var(--graphite);
+    display: grid; place-items: center;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 45%), 0 0 0 1px rgb(15 23 42 / 10%);
+  }
+  .handle svg { width: 22px; height: 22px; }
+  .pill {
+    position: absolute; top: 32px; padding: 6px 12px; border-radius: 999px;
+    background: rgb(2 6 23 / 70%); backdrop-filter: blur(6px);
+    font-family: "Geist Mono", ui-monospace, monospace; font-weight: 500;
+    font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; color: #fff;
+  }
+  .pill.before { right: calc(1500px - 430px + 16px); }
+  .pill.after { left: calc(430px + 16px); background: var(--primary); color: #201329; }
+
+  .copy { position: absolute; left: 930px; top: 168px; width: 540px; }
+  /* Block wordmark drawn on the logo's grid: logos/wordmark-block/forge-wordmark-outlined.svg */
+  .lockup { margin: 0; line-height: 0; }
+  .lockup img { display: block; height: 88px; width: auto; filter: drop-shadow(0 6px 18px rgb(0 0 0 / 55%)); }
+  .tagline {
+    margin-top: 32px;
+    font-family: "Geist", system-ui, sans-serif; font-weight: 600;
+    font-size: 42px; line-height: 1.08; letter-spacing: -0.035em; color: var(--primary);
+    text-shadow: 0 2px 16px rgb(0 0 0 / 70%);
+  }
+  .sub {
+    margin-top: 14px;
+    font-family: "Geist", system-ui, sans-serif; font-weight: 400;
+    font-size: 19px; line-height: 1.4; letter-spacing: -0.01em; color: #e3e6e0;
+    text-shadow: 0 1px 10px rgb(0 0 0 / 85%);
+  }
+</style>
+</head>
+<body>
+  <div class="banner">
+    <div class="art-frame">
+      <img class="crisp" src="../../../public/gameplay/after-midnight.webp" alt="">
+      <div class="source">
+        <img src="after-midnight-lowres.png" alt="">
+        <img class="ghost" src="after-midnight-lowres.png" alt="">
+      </div>
+    </div>
+    <div class="shade"></div>
+    
+    <div class="divider"></div>
+    <div class="handle" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 19H5c-1 0-2-1-2-2V7c0-1 1-2 2-2h3"/><path d="M16 5h3c1 0 2 1 2 2v10c0 1-1 2-2 2h-3"/><line x1="12" x2="12" y1="4" y2="20"/>
+      </svg>
+    </div>
+    <span class="pill before">30 FPS</span>
+    <span class="pill after">60 FPS · 4K</span>
+
+    <div class="copy">
+      <h1 class="lockup"><img src="../../logos/wordmark-block/forge-wordmark-outlined.svg" alt="FORGE"></h1>
+      <p class="tagline">GTA VI in 4K at 60 FPS.</p>
+    </div>
+  </div>
+</body>
+</html>

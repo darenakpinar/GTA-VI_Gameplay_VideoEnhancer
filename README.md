@@ -11,9 +11,23 @@ Python backend that uploads, queues, processes and returns real video.
 
 | Document | Contents |
 | --- | --- |
+| [`interpolation/README.md`](interpolation/README.md) | Standalone NVIDIA gameplay interpolation worker, model export and GPU qualification |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | How the frontend, API, queue, worker and storage fit together |
 | [`docs/DATABASE.md`](docs/DATABASE.md) | Schema, ER diagram, integrity, concurrency, retention |
 | [`docs/GPU_INTEGRATION.md`](docs/GPU_INTEGRATION.md) | GPU plan, model and licence evaluation, remaining AI work |
+
+## Planned ClipRescue feature — FORGE Auditions
+
+Before ordering a full upscale, a creator can compare two restoration agents
+on the same five seconds of their own video. ClipRescue selects a passage
+with difficult motion or fine detail. Each agent tests an upscaling method
+and can adjust it if the preview shows flicker or over-sharpening. The creator
+plays both previews alongside the source and chooses an agent for the full clip.
+
+For a public demo, both agents would receive a compressed copy of an HD clip.
+Viewers could try to spot the original, see the reveal, and try an agent on
+their own footage. A future creator program could pay the author of a
+specialist agent when a customer selects it for a paid render.
 
 ## Requirements
 
@@ -24,8 +38,8 @@ Python backend that uploads, queues, processes and returns real video.
 | FFmpeg and FFprobe | recent | `brew install ffmpeg`. Developed on 9.0; the Docker image has 7.1 |
 | Docker | any recent | runs Redis and PostgreSQL |
 
-No NVIDIA GPU, CUDA or CUDA Docker image is needed. Everything runs on an Apple
-Silicon Mac.
+The Studio and Standard Enhancement backend run on an Apple Silicon Mac. The
+standalone gameplay interpolation worker requires Linux and an NVIDIA GPU.
 
 ## First-time setup
 
@@ -148,6 +162,7 @@ Frontend (`.env.local`):
 | Variable | Purpose |
 | --- | --- |
 | `NEXT_PUBLIC_FORGE_API_URL` | Base URL of the API. Unset means demo mode. Public: compiled into the bundle |
+| `NEXT_PUBLIC_BROWSER_GPU` | `1` enables **Use my GPU** in Gameplay Studio (build time). Default `0` |
 
 Backend (`backend/.env`, all prefixed `FORGE_`). The full list with comments is
 in [`backend/.env.example`](backend/.env.example); the ones you are most likely
@@ -171,8 +186,10 @@ placeholder secret or without secure cookies.
 
 ## Input limits
 
-MP4 container, H.264 video, up to 100 MB, 30 seconds and 1280×720 (portrait
-720×1280 is fine). The browser checks these first to save a pointless upload;
+MP4 container, H.264 video, up to 300 MB and 30 seconds. Standard Studio
+accepts up to 1280×720 (or 720×1280). Gameplay Studio also accepts landscape
+1920×1080 and offers separate worker-qualified 1440p and 4K export targets.
+The browser checks these first to save a pointless upload;
 the server checks them again with FFprobe on the bytes it received, and the
 worker checks once more before processing. Frontend values live in
 `src/lib/config/limits.ts`, backend values in `backend/app/core/config.py`.
@@ -186,6 +203,14 @@ worker checks once more before processing. Frontend values live in
 - Files are deleted 24 hours after they are created, or immediately when you
   remove a job from the Dashboard. Job metadata follows 30 days later.
 - No personal data, payment data or cryptocurrency data is stored.
+- **Use my GPU** (Gameplay Studio, behind `NEXT_PUBLIC_BROWSER_GPU`) renders
+  entirely in the browser. The clip and the finished MP4 never leave the
+  device, and no upload, job or session is created. The browser downloads the
+  RIFE model (about 22 MB compressed) and the ONNX Runtime files from
+  `/browser-gpu/` on first use and keeps the model in its cache. Like any
+  static file, those downloads can appear in web-server access logs.
+  Requirements, limits and qualification are in
+  [docs/BROWSER_GPU_RENDERING.md](docs/BROWSER_GPU_RENDERING.md).
 
 ## Inspecting and resetting
 
@@ -355,4 +380,4 @@ compose.yaml    Redis, PostgreSQL, optional S3 store and containerised backend
   change inside `HttpEnhancementClient` only.
 - **One processing mode is selectable.** The Studio always submits `standard`.
 - **Cancellation of a running job is cooperative** and takes about a second.
-- **No payments, credits, accounts, wallet or token.** `$FORGE` remains planned.
+- **Export access.** Clips up to and including 10 seconds are free. For longer clips the live API checks a session-bound wallet signature and the balance of the configured FORGE ERC-20 token. Configure the chain ID, RPC endpoint, contract address and minimum whole-token balance in `backend/.env` using the holder settings in `backend/.env.example`. Until configured, longer exports are unavailable. Browser demo runs produce no export.

@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Not part of the Next.js app:
     "backend/**",
+    "public/browser-gpu/vendor/**",
     "test-results/**",
     "playwright-report/**",
   ]),

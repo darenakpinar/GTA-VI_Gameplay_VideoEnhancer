@@ -71,6 +71,7 @@ export interface WireEngine extends WireMode {
   pipeline: WireStage[];
   available: boolean;
   unavailableReason: string | null;
+  qualifiedInputs?: ProcessingModeOption["qualifiedInputs"];
 }
 
 interface WireOutput {
@@ -98,6 +99,7 @@ export interface WireJob {
   stoppedAt: WireJobStatus | null;
   preset: string;
   upscaleFactor: number;
+  targetHeight?: number | null;
   processingMode: WireMode;
   pipeline: WireStage[];
   input: WireUpload;
@@ -173,6 +175,7 @@ export function toModeOption(engine: WireEngine): ProcessingModeOption {
     presets: engine.presets,
     available: engine.available,
     unavailableReason: engine.unavailableReason,
+    qualifiedInputs: engine.qualifiedInputs,
   };
 }
 
@@ -189,7 +192,12 @@ export function toJob(job: WireJob): EnhancementJob {
     videoId: job.uploadId,
     status,
     simulated: false,
-    settings: { preset: job.preset as EnhancementPresetId, scale: job.upscaleFactor as ScaleFactor },
+    settings: {
+      preset: job.preset as EnhancementPresetId,
+      scale: job.upscaleFactor as ScaleFactor,
+      ...((job.targetHeight === 1440 || job.targetHeight === 2160) ? { targetHeight: job.targetHeight } : {}),
+      ...(job.processingMode.id === "gameplay" ? { mode: "gameplay" } : {}),
+    },
     input: toMetadata(job.input),
     output: job.plannedOutput,
     progress: {

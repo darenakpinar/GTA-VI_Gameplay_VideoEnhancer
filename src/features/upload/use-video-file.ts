@@ -33,7 +33,7 @@ export interface VideoFileState {
  * manages the preview object URL. The URL lives exactly as long as the effect
  * that created it, so it is revoked on replace, on removal and on unmount.
  */
-export function useVideoFile(): VideoFileState {
+export function useVideoFile(qualifiedSizes?: readonly { width: number; height: number }[], gameplay = false): VideoFileState {
   const [selected, setSelected] = useState<Selected | null>(null);
   const [result, setResult] = useState<{ file: File; inspection: Inspection } | null>(null);
 
@@ -53,7 +53,7 @@ export function useVideoFile(): VideoFileState {
     inspectVideo(file, url, controller.signal)
       .then((metadata) => {
         if (controller.signal.aborted) return;
-        setResult({ file, inspection: { status: "ready", url, metadata, issues: validateMetadata(metadata, RULES) } });
+        setResult({ file, inspection: { status: "ready", url, metadata, issues: validateMetadata(metadata, { ...RULES, qualifiedSizes, gameplay }) } });
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
@@ -65,7 +65,7 @@ export function useVideoFile(): VideoFileState {
       controller.abort();
       URL.revokeObjectURL(url);
     };
-  }, [selected]);
+  }, [selected, qualifiedSizes, gameplay]);
 
   let inspection: Inspection | null = null;
   if (selected) {

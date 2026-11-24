@@ -26,4 +26,7 @@ def run_enhancement_job(job_id: str) -> str:
     Delivering the same message twice is harmless: the second delivery fails
     to claim the job and returns "skipped".
     """
-    return JobRunner(get_runtime(), current_worker_id()).run(uuid.UUID(job_id))
+    message = get_current_job()
+    # The RQ ID already carries the generation, including pre-upgrade deliveries.
+    expected_attempt = int(message.id.rsplit("-", 1)[1]) if message else None
+    return JobRunner(get_runtime(), current_worker_id()).run(uuid.UUID(job_id), expected_attempt=expected_attempt)

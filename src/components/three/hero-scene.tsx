@@ -2,9 +2,10 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { ContactShadows, Environment, Float, Lightformer, RoundedBox } from "@react-three/drei";
+import { Environment, Lightformer, RoundedBox, useTexture } from "@react-three/drei";
 import * as THREE from "three";
-import { createFrameTexture, type FrameKind } from "./frame-textures";
+import { createDisplayPair } from "./frame-textures";
+import { OrbitWorker } from "./orbit-workers";
 
 /**
  * The hero artwork: an AI "processing core" with video frames passing through
@@ -18,59 +19,74 @@ interface SceneProps {
   /** Animate and react to the pointer. False renders a single still frame. */
   animate: boolean;
   pointer: React.RefObject<{ x: number; y: number }>;
+  compact: boolean;
 }
 
 const SILVER = { color: "#e3e8f0", metalness: 1, roughness: 0.26 } as const;
-const GRAPHITE = { color: "#1f2937", metalness: 0.7, roughness: 0.35 } as const;
+const GRAPHITE = { color: "#817287", metalness: 0.7, roughness: 0.35 } as const;
 
-interface PanelSpec {
-  kind: FrameKind;
-  position: [number, number, number];
-  rotation: [number, number, number];
-  scale: number;
+const OFFSETS = [0.07, 0.27, 0.48, 0.66, 0.86];
+type Displays = ReturnType<typeof createDisplayPair>;
+
+// Keep the backs of the panels solid while the scan line reveals the restored frame.
+function TravelingPanel({ curve, pair, offset, animate }: {
+  curve: THREE.CatmullRomCurve3; pair: Displays; offset: number; animate: boolean;
+}) {
+  const panel = useRef<THREE.Group>(null);
+  const progress = useRef(offset);
+  const screen = useRef<THREE.ShaderMaterial>(null);
+  const uniforms = useMemo(() => ({
+    degraded: { value: pair.source }, clean: { value: pair.output }, wipe: { value: 0 },
+  }), [pair]);
+  useFrame((_, delta) => {
+    if (!panel.current || !screen.current) return;
+    if (animate) progress.current = (progress.current + Math.min(delta, 0.1) / 19) % 1;
+    const u = progress.current;
+    curve.getPoint(u, panel.current.position);
+    panel.current.rotation.set(-0.06, 0.26 * Math.cos(Math.PI * u), 0.06 * Math.sin(2 * Math.PI * u));
+    const near = THREE.MathUtils.smoothstep(panel.current.position.z, -1.5, 1.7);
+    panel.current.scale.setScalar(0.72 + near * 0.17);
+    screen.current.uniforms.wipe.value = THREE.MathUtils.smoothstep(u, 0.44, 0.72) * 1.08 - 0.04;
+  });
+  return (
+    <group ref={panel}>
+      <RoundedBox args={[1.86, 1.21, 0.105]} radius={0.055} smoothness={2}>
+        <meshStandardMaterial color="#75667f" metalness={0.78} roughness={0.27} />
+      </RoundedBox>
+      <mesh position-z={0.057}>
+        <planeGeometry args={[1.79, 1.146]} />
+        <shaderMaterial ref={screen} uniforms={uniforms} toneMapped={false}
+          vertexShader={`varying vec2 vUv;
+            void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`}
+          fragmentShader={`uniform sampler2D degraded, clean;
+            uniform float wipe;
+            varying vec2 vUv;
+            void main(){
+              vec3 frame=mix(texture2D(clean,vUv).rgb,texture2D(degraded,vUv).rgb,smoothstep(wipe-.004,wipe+.004,vUv.x));
+              float beam=1.0-smoothstep(.0,.018,abs(vUv.x-wipe));
+              gl_FragColor=vec4(frame+beam*vec3(.9,.42,.7),1.);
+              #include <colorspace_fragment>
+            }`} />
+      </mesh>
+    </group>
+  );
 }
 
-const PANELS: PanelSpec[] = [
-  { kind: "source", position: [-2.2, 1.28, -1.6], rotation: [0.05, 0.52, 0.03], scale: 0.8 },
-  { kind: "source", position: [-2.45, -0.5, -0.5], rotation: [-0.03, 0.46, -0.04], scale: 0.96 },
-  { kind: "processing", position: [0.15, 1.72, -2.3], rotation: [0.06, 0.03, 0], scale: 0.98 },
-  { kind: "output", position: [2.3, 0.62, 0.3], rotation: [0.02, -0.44, 0.03], scale: 1.16 },
-  { kind: "output", position: [2.25, -1.3, -1.2], rotation: [-0.05, -0.5, -0.03], scale: 0.88 },
-];
-
-function Panel({ spec, texture, animate, seed }: { spec: PanelSpec; texture: THREE.Texture; animate: boolean; seed: number }) {
+function Traversal({ left, right, animate }: { left: number; right: number; animate: boolean }) {
+  const [drive, bend] = useTexture(["/gameplay/coastal-drive.webp", "/gameplay/coastal-bend.webp"]);
+  const pairs = useMemo(() => [createDisplayPair(drive.image as HTMLImageElement, 1), createDisplayPair(bend.image as HTMLImageElement, 2)], [drive, bend]);
+  useEffect(() => () => pairs.forEach(pair => {pair.source.dispose(); pair.output.dispose();}), [pairs]);
+  const curve = useMemo(() => new THREE.CatmullRomCurve3([
+    new THREE.Vector3(left, -1.08, 0), new THREE.Vector3(-3.6, -0.68, 0.25),
+    new THREE.Vector3(-1.75, 0.29, -0.35), new THREE.Vector3(-0.68, 1.38, -1.18),
+    new THREE.Vector3(1.38, 1.04, -0.75), new THREE.Vector3(1.60, -0.15, 0.75),
+    new THREE.Vector3(0.34, -0.72, 1.55), new THREE.Vector3(1.76, -0.86, 0.7),
+    new THREE.Vector3(3.45, 0.02, 0.24), new THREE.Vector3(right, 0.87, 0),
+  ]), [left, right]);
   return (
-    <group position={spec.position} rotation={spec.rotation} scale={spec.scale}>
-      <Float
-        speed={animate ? 1.1 + seed * 0.22 : 0}
-        rotationIntensity={0.12}
-        floatIntensity={0.45}
-        floatingRange={[-0.08, 0.08]}
-      >
-        {/* Glass slab */}
-        <RoundedBox args={[1.98, 1.19, 0.05]} radius={0.07} smoothness={4}>
-          <meshPhysicalMaterial
-            color="#f4f9ff"
-            transparent
-            opacity={0.46}
-            roughness={0.06}
-            metalness={0}
-            clearcoat={1}
-            clearcoatRoughness={0.08}
-            envMapIntensity={1.5}
-          />
-        </RoundedBox>
-        {/* The frame itself, set just proud of the glass */}
-        <mesh position={[0, 0, 0.031]} renderOrder={2}>
-          <planeGeometry args={[1.8, 1.0125]} />
-          <meshBasicMaterial map={texture} transparent toneMapped={false} />
-        </mesh>
-        {/* Brushed-metal foot, a small machined detail */}
-        <mesh position={[0, -0.66, 0]}>
-          <boxGeometry args={[0.42, 0.03, 0.09]} />
-          <meshStandardMaterial {...SILVER} />
-        </mesh>
-      </Float>
+    <group>
+      <mesh><tubeGeometry args={[curve, 160, 0.009, 5, false]} /><meshBasicMaterial color="#d09aee" transparent opacity={0.55} /></mesh>
+      {OFFSETS.map((offset, i) => <TravelingPanel key={offset} curve={curve} offset={offset} pair={pairs[i % 2]} animate={animate} />)}
     </group>
   );
 }
@@ -132,8 +148,8 @@ function Core({ animate }: { animate: boolean }) {
       <mesh ref={gem}>
         <icosahedronGeometry args={[0.46, 0]} />
         <meshStandardMaterial
-          color="#2563eb"
-          emissive="#0ea5e9"
+          color="#a863df"
+          emissive="#cd71df"
           emissiveIntensity={0.32}
           roughness={0.18}
           metalness={0.35}
@@ -142,17 +158,17 @@ function Core({ animate }: { animate: boolean }) {
       </mesh>
       <mesh ref={cage}>
         <icosahedronGeometry args={[0.74, 1]} />
-        <meshBasicMaterial color="#0891b2" wireframe transparent opacity={0.42} />
+        <meshBasicMaterial color="#e7a5ef" wireframe transparent opacity={0.42} />
       </mesh>
-      <pointLight ref={glow} color="#22d3ee" intensity={7} distance={6} decay={2} />
+      <pointLight ref={glow} color="#f8b6e4" intensity={7} distance={6} decay={2} />
 
       {/* Glass shell */}
       <mesh renderOrder={3}>
-        <sphereGeometry args={[1.04, 64, 64]} />
+        <sphereGeometry args={[0.93, 40, 32]} />
         <meshPhysicalMaterial
           color="#eaf5ff"
           transparent
-          opacity={0.2}
+          opacity={0.09}
           roughness={0.02}
           metalness={0}
           clearcoat={1}
@@ -169,10 +185,10 @@ function Core({ animate }: { animate: boolean }) {
             <torusGeometry args={[1.42, 0.03, 24, 180]} />
             <meshStandardMaterial {...SILVER} />
           </mesh>
-          {/* The single lime accent in the scene */}
+          {/* Orbital marker */}
           <mesh position={[1.42, 0, 0]}>
             <sphereGeometry args={[0.062, 24, 24]} />
-            <meshStandardMaterial color="#b8ff3b" emissive="#b8ff3b" emissiveIntensity={0.7} roughness={0.3} />
+            <meshStandardMaterial color="#ffb4cf" emissive="#ffb4cf" emissiveIntensity={0.7} roughness={0.3} />
           </mesh>
         </group>
       </group>
@@ -186,7 +202,7 @@ function Core({ animate }: { animate: boolean }) {
           </mesh>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[1.745, 0.014, 12, 160, Math.PI * 0.62]} />
-            <meshBasicMaterial color="#06b6d4" toneMapped={false} />
+            <meshBasicMaterial color="#f39bc4" toneMapped={false} />
           </mesh>
         </group>
       </group>
@@ -199,7 +215,7 @@ function Core({ animate }: { animate: boolean }) {
           </mesh>
           <mesh>
             <torusGeometry args={[2.08, 0.02, 12, 80, Math.PI * 0.3]} />
-            <meshBasicMaterial color="#2563eb" toneMapped={false} />
+            <meshBasicMaterial color="#a863df" toneMapped={false} />
           </mesh>
         </group>
       </group>
@@ -212,65 +228,16 @@ function Core({ animate }: { animate: boolean }) {
   );
 }
 
-function DataPath({ animate }: { animate: boolean }) {
-  const pulse = useRef<THREE.Mesh>(null);
-  const curve = useMemo(
-    () =>
-      new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-2.45, -0.5, -0.5),
-        new THREE.Vector3(-1.3, -0.18, 0.1),
-        new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(1.25, 0.38, 0.32),
-        new THREE.Vector3(2.3, 0.62, 0.3),
-      ]),
-    [],
-  );
-  const geometry = useMemo(() => new THREE.TubeGeometry(curve, 96, 0.007, 8, false), [curve]);
-  useEffect(() => () => geometry.dispose(), [geometry]);
-
-  useFrame((state) => {
-    if (!animate || !pulse.current) return;
-    const u = (state.clock.elapsedTime * 0.16) % 1;
-    pulse.current.position.copy(curve.getPointAt(u));
-    const fade = Math.sin(u * Math.PI);
-    pulse.current.scale.setScalar(0.6 + fade * 0.7);
-  });
-
-  return (
-    <group>
-      <mesh geometry={geometry}>
-        <meshBasicMaterial color="#06b6d4" transparent opacity={0.45} toneMapped={false} />
-      </mesh>
-      <mesh ref={pulse} position={[-1.3, -0.18, 0.1]}>
-        <sphereGeometry args={[0.045, 16, 16]} />
-        <meshBasicMaterial color="#ffffff" toneMapped={false} />
-      </mesh>
-    </group>
-  );
-}
-
-function Scene({ animate, pointer }: SceneProps) {
+function Scene({ animate, pointer, compact }: SceneProps) {
   const rig = useRef<THREE.Group>(null);
   const viewport = useThree((state) => state.viewport);
   const invalidate = useThree((state) => state.invalidate);
 
-  const textures = useMemo(
-    () => ({
-      source: createFrameTexture("source"),
-      processing: createFrameTexture("processing"),
-      output: createFrameTexture("output"),
-    }),
-    [],
-  );
-  useEffect(
-    () => () => {
-      Object.values(textures).forEach((texture) => texture.dispose());
-    },
-    [textures],
-  );
-
-  // Fit the composition to narrow canvases (mobile).
-  const fit = Math.min(1, viewport.width / 7.5);
+  const size = useThree(state => state.size);
+  const wide = !compact && size.width >= 1024;
+  const fit = Math.min(1.06, viewport.width / 7.45);
+  const center = wide ? Math.min(viewport.width * 0.23, 3.95) : 0;
+  const reach = viewport.width * 0.62 + 2.2;
 
   useFrame((state, delta) => {
     const group = rig.current;
@@ -296,32 +263,20 @@ function Scene({ animate, pointer }: SceneProps) {
       <directionalLight position={[-4, 6, 5]} intensity={1.6} color="#ffffff" />
       <directionalLight position={[5, 2, -3]} intensity={0.7} color="#bfdbfe" />
 
-      <group ref={rig} scale={fit} position={[0, 0.05, 0]}>
+      <group ref={rig} scale={fit} position={[center, 0.11, 0]}>
         <Core animate={animate} />
-        <DataPath animate={animate} />
-        {PANELS.map((spec, index) => (
-          <Panel key={index} spec={spec} texture={textures[spec.kind]} animate={animate} seed={index} />
-        ))}
+        <Traversal left={(-reach - center) / fit} right={(reach - center) / fit} animate={animate} />
+        <group position={[-1.68, -1.64, 1.15]} scale={0.86}><OrbitWorker analyst animate={animate} /></group>
+        <group position={[1.83, 0.83, -0.57]} scale={0.69}><OrbitWorker animate={animate} /></group>
       </group>
-
-      <ContactShadows
-        position={[0, -2.35 * fit, 0]}
-        scale={13}
-        blur={2.6}
-        far={5}
-        opacity={0.2}
-        color="#1e3a8a"
-        resolution={512}
-        frames={animate ? Infinity : 2}
-      />
 
       {/* Studio lighting baked into a small environment map: no HDR download. */}
       <Environment resolution={256} frames={1}>
         <color attach="background" args={["#d7e0ec"]} />
         <Lightformer form="rect" intensity={3.2} color="#ffffff" position={[0, 6, 2]} rotation-x={Math.PI / 2} scale={[12, 8, 1]} />
         <Lightformer form="rect" intensity={2.2} color="#ffffff" position={[-6, 1, 3]} rotation-y={Math.PI / 2.4} scale={[7, 7, 1]} />
-        <Lightformer form="rect" intensity={2.4} color="#60a5fa" position={[6, 0.5, 1]} rotation-y={-Math.PI / 2.2} scale={[5, 6, 1]} />
-        <Lightformer form="rect" intensity={1.6} color="#22d3ee" position={[0, -4, 3]} rotation-x={-Math.PI / 2} scale={[8, 4, 1]} />
+        <Lightformer form="rect" intensity={2.4} color="#ab80d9" position={[6, 0.5, 1]} rotation-y={-Math.PI / 2.2} scale={[5, 6, 1]} />
+        <Lightformer form="rect" intensity={1.6} color="#f8b6e4" position={[0, -4, 3]} rotation-x={-Math.PI / 2} scale={[8, 4, 1]} />
         <Lightformer form="rect" intensity={0.5} color="#1e293b" position={[0, 1, -7]} scale={[16, 9, 1]} />
       </Environment>
     </>
@@ -332,11 +287,12 @@ export interface HeroSceneProps {
   /** Pause rendering entirely (e.g. while scrolled out of view). */
   paused: boolean;
   reducedMotion: boolean;
+  compact: boolean;
   onReady: () => void;
   onContextLost: () => void;
 }
 
-export default function HeroScene({ paused, reducedMotion, onReady, onContextLost }: HeroSceneProps) {
+export default function HeroScene({ paused, reducedMotion, compact, onReady, onContextLost }: HeroSceneProps) {
   const pointer = useRef({ x: 0, y: 0 });
 
   // Window-level pointer tracking: the canvas itself never receives events.
@@ -357,9 +313,9 @@ export default function HeroScene({ paused, reducedMotion, onReady, onContextLos
     <Canvas
       // "never" stops the loop off-screen; "demand" renders a still for reduced motion.
       frameloop={paused ? "never" : animate ? "always" : "demand"}
-      dpr={[1, 1.75]}
+      dpr={[1, compact ? 1.25 : 1.75]}
       camera={{ position: [0, 0.5, 10.9], fov: 31, near: 0.1, far: 60 }}
-      gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
+      gl={{ antialias: true, alpha: true, powerPreference: compact ? "default" : "high-performance" }}
       style={{ pointerEvents: "none" }}
       aria-hidden
       onCreated={({ gl, camera }) => {
@@ -370,7 +326,7 @@ export default function HeroScene({ paused, reducedMotion, onReady, onContextLos
         onReady();
       }}
     >
-      <Scene animate={animate} pointer={pointer} />
+      <Scene animate={animate} pointer={pointer} compact={compact} />
     </Canvas>
   );
 }

@@ -23,19 +23,19 @@ export function FailurePanel({ job, onRetry, retrying }: { job: EnhancementJob; 
     <section aria-label="Processing failed" className="surface overflow-hidden" data-testid="failure-panel">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
         <div className="flex items-center gap-3">
-          <AlertCircle aria-hidden className="size-5 text-red-600" />
+          <AlertCircle aria-hidden className="size-5 text-red-300" />
           <h2 className="text-sm font-semibold text-foreground">
             {job.simulated ? "Demo run failed" : "Processing failed"}
           </h2>
         </div>
-        {job.simulated && <StatusPill tone="lime" dot>Simulated</StatusPill>}
+        {job.simulated && <StatusPill tone="accent" dot>Simulated</StatusPill>}
       </header>
       <div className="px-5 py-5">
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+        <div role="alert" className="rounded-xl border border-red-400/30 bg-red-950/40 px-4 py-3 text-sm text-red-200">
           <p className="font-medium">{job.error?.message ?? "The job stopped unexpectedly."}</p>
-          {job.error?.code && <p className="mt-1 font-mono text-xs text-red-700">{job.error.code}</p>}
+          {job.error?.code && <p className="mt-1 font-mono text-xs text-red-300">{job.error.code}</p>}
           {!job.simulated && (
-            <p className="mt-2 text-red-800">No video was produced, so there is nothing to preview or download.</p>
+            <p className="mt-2 text-red-200">No video was produced, so there is nothing to preview or download.</p>
           )}
         </div>
         <div className="mt-6">
@@ -130,7 +130,7 @@ function RealResult({ job, onRunAgain, running }: { job: EnhancementJob; onRunAg
 
         {mode && (
           <p className="text-xs leading-relaxed text-muted-foreground" data-testid="result-disclosure">
-            <strong className="font-medium text-slate-700">What was done.</strong> {mode.description}
+            <strong className="font-medium text-foreground">What was done.</strong> {mode.description}
           </p>
         )}
 
@@ -162,7 +162,7 @@ function ExpiredResult({ onRunAgain, running }: { onRunAgain: () => void; runnin
   return (
     <section aria-label="Result expired" className="surface overflow-hidden">
       <header className="flex items-center gap-3 border-b border-border px-5 py-4">
-        <Clock aria-hidden className="size-5 text-slate-500" />
+        <Clock aria-hidden className="size-5 text-muted-foreground" />
         <h2 className="text-sm font-semibold text-foreground">This result has been deleted</h2>
       </header>
       <div className="flex flex-col gap-4 p-5">
@@ -195,7 +195,7 @@ export function ResultPanel({ job, onRunAgain, running }: { job: EnhancementJob;
           <CheckCircle2 aria-hidden className="size-5 text-primary" />
           <h2 className="text-sm font-semibold text-foreground">Demo run complete</h2>
         </div>
-        <StatusPill tone="lime" dot>No enhanced file</StatusPill>
+        <StatusPill tone="accent" dot>No enhanced file</StatusPill>
       </header>
 
       <div className="flex flex-col gap-5 p-5">

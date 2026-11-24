@@ -21,7 +21,7 @@ export default function globalSetup() {
   // 640x360, 3 s, noisy, H.264 + AAC, index first so the browser can read it.
   ffmpeg(...pattern("640x360", 3), ...tone(3), "-vf", "noise=alls=12:allf=t", ...h264, "-c:a", "aac", "-shortest", "-movflags", "+faststart", clip("valid"));
   // Largest allowed frame, long enough that processing takes several seconds.
-  // The bitrate cap keeps it well under the 100 MB upload limit.
+  // The bitrate cap keeps it well under the upload size limit.
   ffmpeg(
     ...pattern("1280x720", 14), "-vf", "noise=alls=20:allf=t", ...h264,
     "-b:v", "8M", "-maxrate", "8M", "-bufsize", "16M", "-an", "-movflags", "+faststart", clip("slow"),

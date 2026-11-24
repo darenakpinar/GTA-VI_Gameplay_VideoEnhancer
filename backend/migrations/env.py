@@ -43,17 +43,29 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     url = _url()
     engine = build_engine(url)
-    with engine.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            compare_type=True,
-            # SQLite cannot ALTER constraints in place; batch mode rebuilds the table.
-            render_as_batch=url.startswith("sqlite"),
-        )
-        with context.begin_transaction():
-            context.run_migrations()
-    engine.dispose()
+    sqlite = url.startswith("sqlite")
+    try:
+        with engine.connect() as connection:
+            if sqlite:
+                # Batch migration replaces a table by dropping the old copy.
+                # Keep existing child rows and validate references before commit.
+                connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+                connection.commit()
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            context.configure(
+                connection=connection,
+                target_metadata=target_metadata,
+                compare_type=True,
+                render_as_batch=sqlite,
+            )
+            with context.begin_transaction():
+                context.run_migrations()
+                if sqlite:
+                    if connection.exec_driver_sql("PRAGMA foreign_key_check").first():
+                        raise RuntimeError("SQLite migration created invalid foreign keys")
+                    connection.commit()
+    finally:
+        engine.dispose()
 
 
 if context.is_offline_mode():

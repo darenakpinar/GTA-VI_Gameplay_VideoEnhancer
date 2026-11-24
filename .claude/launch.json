@@ -8,6 +8,18 @@
       "port": 3000
     },
     {
+      "name": "forge-dev-gpu",
+      "runtimeExecutable": "/bin/zsh",
+      "runtimeArgs": ["-c", "NEXT_PUBLIC_BROWSER_GPU=1 npm run dev"],
+      "port": 3000
+    },
+    {
+      "name": "forge-backend-gpu",
+      "runtimeExecutable": "/bin/zsh",
+      "runtimeArgs": ["-c", "FORGE_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:3107,http://127.0.0.1:3107 bash scripts/dev-backend.sh"],
+      "port": 8000
+    },
+    {
       "name": "forge-prod",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "start", "--", "-p", "3100"],

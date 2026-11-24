@@ -19,9 +19,11 @@ are always written together or not at all.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -38,10 +40,12 @@ from app.db.models import (
     EnhancementJob,
     JobEvent,
     JobEventType,
+    JobRequestAlias,
     JobStatus,
     MediaAsset,
 )
 from app.db.session import session_scope
+from app.services.sessions import lock_owner
 
 logger = logging.getLogger("forge.jobs")
 
@@ -83,6 +87,10 @@ class ConcurrentUpdate(JobError):
 
 class ClaimLost(JobError):
     """This worker no longer holds the job (reclaimed, cancelled or finished elsewhere)."""
+
+
+class CancelPending(JobError):
+    """Cancellation committed before the worker could publish or retry."""
 
 
 class AssetUnavailable(JobError):
@@ -152,6 +160,7 @@ def transition(
     event_type: JobEventType = JobEventType.STATUS_CHANGED,
     event_data: dict[str, Any] | None = None,
     now: datetime | None = None,
+    lease_seconds: int | None = None,
 ) -> JobStatus:
     """Move a job to ``target`` and record it. Returns the previous status.
 
@@ -189,10 +198,20 @@ def transition(
     if claim_token is not None:
         conditions.append(EnhancementJob.claim_token == claim_token)
 
+    if lease_seconds is not None:
+        conditions.append(EnhancementJob.heartbeat_at >= now - timedelta(seconds=lease_seconds))
+    check_cancel = claim_token is not None and target in (S.COMPLETED, S.QUEUED, S.FAILED)
+    if check_cancel:
+        conditions.append(EnhancementJob.cancel_requested_at.is_(None))
+
     result = session.execute(
         update(EnhancementJob).where(*conditions).values(**new_values).execution_options(synchronize_session=False)
     )
     if result.rowcount != 1:
+        if check_cancel and session.scalar(select(EnhancementJob.cancel_requested_at).where(
+            EnhancementJob.id == job_id, EnhancementJob.claim_token == claim_token
+        )) is not None:
+            raise CancelPending(str(job_id))
         if claim_token is not None:
             raise ClaimLost(f"job {job_id} changed while this worker held it")
         raise ConcurrentUpdate(f"job {job_id} changed concurrently")
@@ -223,6 +242,8 @@ class JobRequest:
     upscale_factor: int
     idempotency_key: str | None = None
     max_attempts: int = 3
+    request_id: str | None = None
+    target_height: int = 0
 
 
 def _same_request(job: EnhancementJob, request: JobRequest) -> bool:
@@ -231,6 +252,7 @@ def _same_request(job: EnhancementJob, request: JobRequest) -> bool:
         and job.engine == request.engine
         and job.preset == request.preset
         and job.upscale_factor == request.upscale_factor
+        and job.target_height == request.target_height
     )
 
 
@@ -243,21 +265,32 @@ def _find_existing(session: Session, request: JobRequest) -> EnhancementJob | No
                 EnhancementJob.idempotency_key == request.idempotency_key,
             )
         ).first()
+        digest = hashlib.sha256(request.owner_id.bytes + request.idempotency_key.encode()).hexdigest()
+        if replay is None:
+            replay = session.scalar(select(EnhancementJob).join(
+                JobRequestAlias, JobRequestAlias.job_id == EnhancementJob.id
+            ).where(JobRequestAlias.key_digest == digest, EnhancementJob.owner_id == request.owner_id))
         if replay is not None:
+            if replay.deleted_at is not None:
+                raise JobNotFound(str(replay.id))
             if not _same_request(replay, request):
                 raise IdempotencyConflict(request.idempotency_key)
             return replay
     # Same input and settings, still unfinished: hand back the job in flight.
-    return session.scalars(
+    active = session.scalars(
         select(EnhancementJob).where(
             EnhancementJob.owner_id == request.owner_id,
             EnhancementJob.input_asset_id == request.input_asset_id,
             EnhancementJob.engine == request.engine,
             EnhancementJob.preset == request.preset,
             EnhancementJob.upscale_factor == request.upscale_factor,
+            EnhancementJob.target_height == request.target_height,
             EnhancementJob.status.in_([status.value for status in ACTIVE_STATUSES]),
         )
     ).first()
+    if active is not None and request.idempotency_key:
+        session.add(JobRequestAlias(key_digest=digest, job_id=active.id))
+    return active
 
 
 def create_job(
@@ -266,6 +299,7 @@ def create_job(
     *,
     max_active_jobs: int,
     now: datetime | None = None,
+    validate_asset: Callable[[MediaAsset], None] | None = None,
 ) -> tuple[EnhancementJob, bool]:
     """Create a QUEUED job, or return the existing one this request maps to.
 
@@ -273,9 +307,17 @@ def create_job(
     unique indexes reject the loser's insert, and the loser then returns the
     winner's row.
     """
-    now = now or utcnow()
     try:
         with session_scope(factory) as session:
+            lock_owner(session, request.owner_id)
+            now = now or utcnow()
+            if request.engine == "gameplay" and request.target_height == 1440:
+                # Keep 720p → 1440p identical to the existing multiplier path for retries and deduplication.
+                dimensions = session.execute(select(MediaAsset.width, MediaAsset.height).where(
+                    MediaAsset.id == request.input_asset_id, MediaAsset.owner_id == request.owner_id
+                )).one_or_none()
+                if dimensions == (1280, 720):
+                    request = replace(request, upscale_factor=2, target_height=0)
             existing = _find_existing(session, request)
             if existing is not None:
                 return existing, False
@@ -289,6 +331,8 @@ def create_job(
             ).first()
             if asset is None or asset.purged_at is not None or asset.expires_at <= now:
                 raise AssetUnavailable(str(request.input_asset_id))
+            if validate_asset is not None:
+                validate_asset(asset)
 
             active = session.scalar(
                 select(func.count())
@@ -309,6 +353,7 @@ def create_job(
                 engine=request.engine,
                 preset=request.preset,
                 upscale_factor=request.upscale_factor,
+                target_height=request.target_height,
                 idempotency_key=request.idempotency_key,
                 max_attempts=request.max_attempts,
                 created_at=now,
@@ -317,7 +362,8 @@ def create_job(
             )
             session.add(job)
             session.flush()
-            add_event(session, job.id, JobEventType.CREATED, to_status=S.QUEUED, attempt=0, now=now)
+            add_event(session, job.id, JobEventType.CREATED, to_status=S.QUEUED, attempt=0, now=now,
+                      data={"request_id": request.request_id} if request.request_id else None)
             session.refresh(job)
             return job, True
     except IntegrityError:
@@ -348,15 +394,21 @@ def get_owned_job(session: Session, owner_id: uuid.UUID, job_id: uuid.UUID) -> E
     return job
 
 
-def list_owned_jobs(session: Session, owner_id: uuid.UUID, limit: int = 100) -> list[EnhancementJob]:
-    return list(
-        session.scalars(
-            select(EnhancementJob)
-            .where(EnhancementJob.owner_id == owner_id, EnhancementJob.deleted_at.is_(None))
-            .order_by(EnhancementJob.created_at.desc(), EnhancementJob.id)
-            .limit(limit)
+def list_owned_jobs(
+    session: Session, owner_id: uuid.UUID, limit: int = 100, *, after: uuid.UUID | None = None
+) -> list[EnhancementJob]:
+    query = select(EnhancementJob).where(EnhancementJob.owner_id == owner_id, EnhancementJob.deleted_at.is_(None))
+    if after is not None:
+        timestamp = session.scalar(select(EnhancementJob.created_at).where(
+            EnhancementJob.id == after, EnhancementJob.owner_id == owner_id
+        ))
+        if timestamp is None:
+            raise JobNotFound(str(after))
+        query = query.where(
+            (EnhancementJob.created_at < timestamp)
+            | ((EnhancementJob.created_at == timestamp) & (EnhancementJob.id > after))
         )
-    )
+    return list(session.scalars(query.order_by(EnhancementJob.created_at.desc(), EnhancementJob.id).limit(limit)))
 
 
 def stopped_stages(session: Session, job_ids: list[uuid.UUID]) -> dict[uuid.UUID, JobStatus]:
@@ -378,7 +430,9 @@ def stopped_stages(session: Session, job_ids: list[uuid.UUID]) -> dict[uuid.UUID
 # --- Worker operations ------------------------------------------------------
 
 
-def claim_job(session: Session, job_id: uuid.UUID, worker_id: str, now: datetime | None = None) -> uuid.UUID | None:
+def claim_job(
+    session: Session, job_id: uuid.UUID, worker_id: str, now: datetime | None = None, *, expected_attempt: int | None = None
+) -> uuid.UUID | None:
     """Atomically take a QUEUED job. Returns the claim token, or None if it was not available.
 
     Exactly one of any number of concurrent callers gets a token: the
@@ -387,14 +441,18 @@ def claim_job(session: Session, job_id: uuid.UUID, worker_id: str, now: datetime
     """
     now = now or utcnow()
     token = uuid.uuid4()
+    conditions = [
+        EnhancementJob.id == job_id,
+        EnhancementJob.status == S.QUEUED.value,
+        EnhancementJob.cancel_requested_at.is_(None),
+        EnhancementJob.queued_at <= now,
+        EnhancementJob.attempt_count < EnhancementJob.max_attempts,
+    ]
+    if expected_attempt is not None:
+        conditions.append(EnhancementJob.attempt_count == expected_attempt)
     result = session.execute(
         update(EnhancementJob)
-        .where(
-            EnhancementJob.id == job_id,
-            EnhancementJob.status == S.QUEUED.value,
-            EnhancementJob.cancel_requested_at.is_(None),
-            EnhancementJob.attempt_count < EnhancementJob.max_attempts,
-        )
+        .where(*conditions)
         .values(
             status=S.VALIDATING.value,
             claim_token=token,
@@ -429,16 +487,20 @@ def heartbeat(
     claim_token: uuid.UUID,
     progress: float | None,
     now: datetime | None = None,
+    lease_seconds: int | None = None,
 ) -> bool:
     """Record liveness and measured progress. Returns True if cancellation was requested."""
     now = now or utcnow()
+    conditions = [
+        EnhancementJob.id == job_id,
+        EnhancementJob.claim_token == claim_token,
+        EnhancementJob.status.in_([status.value for status in RUNNING_STATUSES]),
+    ]
+    if lease_seconds is not None:
+        conditions.append(EnhancementJob.heartbeat_at >= now - timedelta(seconds=lease_seconds))
     result = session.execute(
         update(EnhancementJob)
-        .where(
-            EnhancementJob.id == job_id,
-            EnhancementJob.claim_token == claim_token,
-            EnhancementJob.status.in_([status.value for status in RUNNING_STATUSES]),
-        )
+        .where(*conditions)
         .values(progress=progress, heartbeat_at=now, updated_at=now)
         .execution_options(synchronize_session=False)
     )
@@ -455,6 +517,7 @@ def complete_job(
     output_asset: MediaAsset,
     event_data: dict[str, Any] | None = None,
     now: datetime | None = None,
+    lease_seconds: int | None = None,
 ) -> None:
     """Attach the verified output and mark the job COMPLETED, in one transaction.
 
@@ -468,6 +531,7 @@ def complete_job(
         job_id,
         S.COMPLETED,
         claim_token=claim_token,
+        lease_seconds=lease_seconds,
         values={"output_asset_id": output_asset.id, "progress": 1.0},
         event_data=event_data,
         now=now,
@@ -484,12 +548,14 @@ def fail_job(
     claim_token: uuid.UUID | None = None,
     event_data: dict[str, Any] | None = None,
     now: datetime | None = None,
+    lease_seconds: int | None = None,
 ) -> None:
     transition(
         session,
         job_id,
         S.FAILED,
         claim_token=claim_token,
+        lease_seconds=lease_seconds,
         values={"error_code": code, "error_message": message, "error_retryable": retryable},
         event_data={"error_code": code, **(event_data or {})},
         now=now,
@@ -502,15 +568,20 @@ def release_for_retry(
     claim_token: uuid.UUID,
     event_data: dict[str, Any] | None = None,
     now: datetime | None = None,
+    *, delay_seconds: int = 0,
+    lease_seconds: int | None = None,
 ) -> int:
     """Put a running job back in the queue after a transient failure. Returns attempts used."""
+    now = now or utcnow()
     transition(
         session,
         job_id,
         S.QUEUED,
         claim_token=claim_token,
+        lease_seconds=lease_seconds,
         event_type=JobEventType.RETRY_SCHEDULED,
         event_data=event_data,
+        values={"queued_at": now + timedelta(seconds=delay_seconds)},
         now=now,
     )
     return session.scalar(select(EnhancementJob.attempt_count).where(EnhancementJob.id == job_id)) or 0
@@ -527,31 +598,25 @@ def request_cancel(
     Idempotent: cancelling a finished or already-cancelling job changes nothing.
     """
     now = now or utcnow()
-    job = get_owned_job(session, owner_id, job_id)
-    status = job.job_status
-    if status in TERMINAL_STATUSES:
-        return job
-
-    if status is S.QUEUED:
-        try:
-            transition(session, job_id, S.CANCELLED, now=now, event_data={"by": "owner"})
-            return get_owned_job(session, owner_id, job_id)
-        except ConcurrentUpdate:
-            pass  # A worker claimed it in the meantime; fall through and signal that worker.
-
     result = session.execute(
         update(EnhancementJob)
         .where(
             EnhancementJob.id == job_id,
+            EnhancementJob.owner_id == owner_id,
+            EnhancementJob.deleted_at.is_(None),
             EnhancementJob.status.in_([s.value for s in ACTIVE_STATUSES]),
             EnhancementJob.cancel_requested_at.is_(None),
         )
         .values(cancel_requested_at=now, updated_at=now)
         .execution_options(synchronize_session=False)
     )
+    job = get_owned_job(session, owner_id, job_id)
+    if job.job_status is S.QUEUED:
+        transition(session, job_id, S.CANCELLED, now=now, event_data={"by": "owner"})
+        return get_owned_job(session, owner_id, job_id)
     if result.rowcount == 1:
-        add_event(session, job_id, JobEventType.CANCEL_REQUESTED, from_status=status, attempt=job.attempt_count, now=now)
-    return get_owned_job(session, owner_id, job_id)
+        add_event(session, job_id, JobEventType.CANCEL_REQUESTED, from_status=job.job_status, attempt=job.attempt_count, now=now)
+    return job
 
 
 def delete_job(session: Session, owner_id: uuid.UUID, job_id: uuid.UUID, now: datetime | None = None) -> list[uuid.UUID]:
@@ -562,6 +627,7 @@ def delete_job(session: Session, owner_id: uuid.UUID, job_id: uuid.UUID, now: da
     still uses it. Returns the ids of the assets to purge.
     """
     now = now or utcnow()
+    lock_owner(session, owner_id)
     job = get_owned_job(session, owner_id, job_id)
     if job.job_status not in TERMINAL_STATUSES:
         raise JobStillActive(str(job_id))
@@ -661,7 +727,7 @@ def recover_stale_jobs(session: Session, stale_after: timedelta, now: datetime |
                     },
                     event_type=JobEventType.RECOVERED, event_data=data, now=now,
                 )
-        except (ClaimLost, IllegalTransition):
+        except (ClaimLost, CancelPending, IllegalTransition):
             continue  # The worker reported, or the job moved on, after we looked.
         recovered.append(Recovered(row.id, outcome, row.attempt_count))
     return recovered

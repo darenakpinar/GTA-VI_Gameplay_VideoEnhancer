@@ -1,0 +1,29 @@
+:root {
+  color-scheme: dark;
+  --background: #0d0f10;
+  --foreground: #f4f6ef;
+  --card: #151819;
+  --card-foreground: #f4f6ef;
+  --popover: #151819;
+  --popover-foreground: #f4f6ef;
+  --primary: #d5b4ff;
+  --primary-foreground: #201329;
+  --secondary: #1d2122;
+  --secondary-foreground: #f4f6ef;
+  --muted: #212527;
+  --muted-foreground: #a8aeaa;
+  --accent: #302338;
+  --accent-foreground: #d5b4ff;
+  --destructive: #fca5a5;
+  --border: #2b302e;
+  --border-tint: var(--border);
+  --input: #49504a;
+  --ring: var(--primary);
+  --radius: 0.75rem;
+
+  --cyan: #70dce5;
+  --primary-hover: #e5cdff;
+  --graphite: #111827;
+  --success: #6ee7b7;
+  --warning: #fcd34d;
+}

@@ -57,7 +57,7 @@ export function FilePickerButton({
   );
 }
 
-export function UploadDropzone({ onSelect }: { onSelect: (file: File) => void }) {
+export function UploadDropzone({ onSelect, gameplay = false }: { onSelect: (file: File) => void; gameplay?: boolean }) {
   // Counted rather than boolean: dragenter/leave also fire for child elements.
   const [dragDepth, setDragDepth] = useState(0);
   const [ignoredExtra, setIgnoredExtra] = useState(false);
@@ -83,7 +83,8 @@ export function UploadDropzone({ onSelect }: { onSelect: (file: File) => void })
         if (files[0]) onSelect(files[0]);
       }}
       className={cn(
-        "relative flex min-h-[22rem] flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-colors duration-200",
+        "relative flex min-h-[22rem] flex-col items-center justify-center rounded-2xl border-dashed px-6 py-12 text-center transition-colors duration-200",
+        gameplay ? "gameplay-dropzone border" : "border-2",
         dragging ? "border-primary bg-accent" : "border-border-tint bg-background/60 hover:border-primary/40",
       )}
     >
@@ -91,29 +92,30 @@ export function UploadDropzone({ onSelect }: { onSelect: (file: File) => void })
         aria-hidden
         className={cn(
           "flex size-16 items-center justify-center rounded-2xl border border-border-tint bg-card shadow-soft transition-transform duration-300",
+          gameplay && "size-14 border-primary/20 bg-primary/8",
           dragging && "-translate-y-1 scale-105",
         )}
       >
         {dragging ? <FileVideo className="size-7 text-primary" /> : <Upload className="size-7 text-primary" />}
       </div>
       <h2 className="mt-6 text-xl font-semibold tracking-tight text-foreground">
-        {dragging ? "Drop to load this clip" : "Drop a video here"}
+        {dragging ? "Drop to load this clip" : gameplay ? "Drop your clip" : "Drop a video here"}
       </h2>
       <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
-        {API_BASE_URL !== null
+        {gameplay ? "Choose a gameplay capture to preview it and set your export." : API_BASE_URL !== null
           ? "Your file is checked in this browser first. It is uploaded to FORGE only when you start processing."
           : "Your file is read locally in this browser. Nothing is uploaded in demo mode."}
       </p>
-      <FilePickerButton onSelect={onSelect} size="lg" className="mt-6">
+      <FilePickerButton onSelect={onSelect} size="lg" variant={gameplay ? "outline" : "default"} className={cn("mt-6", gameplay && "gameplay-pick")}>
         <Upload />
-        Choose a video
+        {gameplay ? "Choose a clip" : "Choose a video"}
       </FilePickerButton>
 
       <ul aria-label="Input limits" className="mt-8 flex flex-wrap justify-center gap-2">
-        {LIMIT_SUMMARY.map((limit) => (
+        {(gameplay ? LIMIT_SUMMARY.slice(0, 3) : LIMIT_SUMMARY).map((limit) => (
           <li
             key={limit}
-            className="rounded-full border border-border bg-card px-3 py-1 font-mono text-[0.7rem] text-slate-600"
+            className={cn("rounded-full border border-border bg-card px-3 py-1 font-mono text-[0.7rem]", gameplay ? "text-muted-foreground" : "text-muted-foreground")}
           >
             {limit}
           </li>

@@ -23,9 +23,9 @@ describe("validateFile", () => {
     expect(validateFile({ name: "clip.mp4", type: "video/mp4", size: 10 * MB })).toEqual([]);
   });
 
-  it("accepts exactly 100 MB and rejects one byte more", () => {
-    expect(validateFile({ name: "clip.mp4", type: "video/mp4", size: 100 * MB })).toEqual([]);
-    expect(codes(validateFile({ name: "clip.mp4", type: "video/mp4", size: 100 * MB + 1 }))).toEqual([
+  it("accepts exactly 300 MB and rejects one byte more", () => {
+    expect(validateFile({ name: "clip.mp4", type: "video/mp4", size: 300 * MB })).toEqual([]);
+    expect(codes(validateFile({ name: "clip.mp4", type: "video/mp4", size: 300 * MB + 1 }))).toEqual([
       "FILE_TOO_LARGE",
     ]);
   });
@@ -115,4 +115,10 @@ describe("validateMetadata against a real backend", () => {
   it("leaves an unreadable codec to the server", () => {
     expect(validateMetadata({ ...hevc, codec: null }, { requireH264: true })).toEqual([]);
   });
+});
+
+it.each([[1920, 1080], [2560, 1440], [3840, 2160]])("admits a qualified %i × %i profile", (width, height) => {
+  const input = metadata({ width, height });
+  expect(codes(validateMetadata(input))).toContain("RESOLUTION_TOO_LARGE");
+  expect(validateMetadata(input, { qualifiedSizes: [{ width, height }] })).toEqual([]);
 });

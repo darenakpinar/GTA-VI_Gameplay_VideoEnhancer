@@ -2,40 +2,6 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-/*
- * FORGE design tokens — light futuristic technology.
- * The palette is light-only by design; there is no dark theme.
- */
-:root {
-  --background: #f8fafc;
-  --foreground: #111827;
-  --card: #ffffff;
-  --card-foreground: #111827;
-  --popover: #ffffff;
-  --popover-foreground: #111827;
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --secondary: #f1f5f9;
-  --secondary-foreground: #111827;
-  --muted: #f1f5f9;
-  --muted-foreground: #64748b;
-  --accent: #eff6ff;
-  --accent-foreground: #1d4ed8;
-  --destructive: #dc2626;
-  --border: #e2e8f0;
-  --input: #e2e8f0;
-  --ring: #2563eb;
-  --radius: 0.75rem;
-
-  /* Brand accents */
-  --cyan: #06b6d4;
-  --lime: #b8ff3b;
-  --graphite: #111827;
-  --border-tint: #dbe6f6; /* soft blue-tinted hairline */
-  --success: #059669;
-  --warning: #b45309;
-}
-
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -56,7 +22,7 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-cyan: var(--cyan);
-  --color-lime: var(--lime);
+  --color-primary-hover: var(--primary-hover);
   --color-graphite: var(--graphite);
   --color-border-tint: var(--border-tint);
   --color-success: var(--success);
@@ -74,11 +40,10 @@
   --radius-3xl: calc(var(--radius) * 2.4);
   --radius-4xl: calc(var(--radius) * 3);
 
-  /* Elevation: cool, blue-tinted, never heavy */
-  --shadow-hairline: 0 1px 2px rgb(15 23 42 / 0.04);
-  --shadow-soft: 0 1px 2px rgb(15 23 42 / 0.04), 0 10px 30px -12px rgb(37 99 235 / 0.1);
-  --shadow-lift: 0 2px 4px rgb(15 23 42 / 0.04), 0 24px 60px -24px rgb(37 99 235 / 0.22);
-  --shadow-cta: 0 1px 0 rgb(255 255 255 / 0.25) inset, 0 10px 24px -10px rgb(37 99 235 / 0.55);
+  --shadow-hairline: 0 1px 2px rgb(0 0 0 / 0.22);
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.22), 0 10px 30px -12px rgb(0 0 0 / 0.24);
+  --shadow-lift: 0 2px 4px rgb(0 0 0 / 0.22), 0 24px 60px -24px rgb(0 0 0 / 0.35);
+  --shadow-cta: 0 1px 0 rgb(255 255 255 / 0.25) inset, 0 10px 24px -10px rgb(0 0 0 / 0.28);
 
   --animate-shimmer: shimmer 2.2s linear infinite;
   --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
@@ -152,7 +117,6 @@
     @apply mx-auto w-full max-w-[76rem] px-5 sm:px-8;
   }
 
-  /* White surface with a blue-tinted hairline and soft elevation */
   .surface {
     @apply rounded-2xl border border-border-tint bg-card shadow-soft;
   }
@@ -165,8 +129,8 @@
   /* Faint engineering grid, masked so it fades into the page */
   .grid-backdrop {
     background-image:
-      linear-gradient(to right, rgb(37 99 235 / 0.055) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(37 99 235 / 0.055) 1px, transparent 1px);
+      linear-gradient(to right, rgb(213 180 255 / 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(213 180 255 / 0.055) 1px, transparent 1px);
     background-size: 56px 56px;
     mask-image: radial-gradient(ellipse 75% 70% at 60% 35%, #000 20%, transparent 78%);
   }
@@ -182,6 +146,70 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+.dashboard-intro-light {
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 75% 60%, rgb(213 180 255 / 10%), transparent 43%),
+    radial-gradient(ellipse at 89% 26%, rgb(112 220 229 / 8%), transparent 38%);
+}
+
+.frame-loader {
+  position: relative;
+  display: inline-block;
+  width: 1.65rem;
+  height: 1.35rem;
+  flex: none;
+  perspective: 4rem;
+  transform-style: preserve-3d;
+}
+
+.frame-loader > span {
+  position: absolute;
+  inset: 0.16rem 0.28rem;
+  border: 1px solid currentColor;
+  border-radius: 0.2rem;
+  opacity: 0.48;
+  transform: rotateY(-26deg) rotateZ(-9deg);
+}
+
+.frame-loader > span:nth-child(1) {
+  --frame-offset: -0.24rem;
+  --frame-delay: -0.28s;
+  transform: translateX(var(--frame-offset)) rotateY(-26deg) rotateZ(-9deg);
+}
+
+.frame-loader > span:nth-child(3) {
+  --frame-offset: 0.24rem;
+  --frame-delay: 0.28s;
+  transform: translateX(var(--frame-offset)) rotateY(-26deg) rotateZ(-9deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dashboard-intro-light {
+    animation: dashboard-light-drift 12s ease-in-out infinite alternate;
+  }
+
+  .frame-loader > span {
+    animation: frame-loader-step 1.35s ease-in-out var(--frame-delay, 0s) infinite;
+  }
+}
+
+@keyframes dashboard-light-drift {
+  from { transform: translate3d(-2%, -4%, 0); opacity: 0.72; }
+  to { transform: translate3d(2%, 7%, 0); opacity: 1; }
+}
+
+@keyframes frame-loader-step {
+  0%, 100% {
+    opacity: 0.34;
+    transform: translate3d(var(--frame-offset, 0rem), 0.09rem, -0.15rem) rotateY(-32deg) rotateZ(-9deg);
+  }
+  48% {
+    opacity: 1;
+    transform: translate3d(var(--frame-offset, 0rem), -0.08rem, 0.15rem) rotateY(-18deg) rotateZ(-9deg);
   }
 }
 
@@ -235,4 +263,89 @@
     background: var(--primary);
     box-shadow: 0 1px 3px rgb(15 23 42 / 0.3);
   }
+}
+
+.landing-orbit {
+  background: radial-gradient(ellipse at 75% 49%, #30203f 0%, #17131f 31%, #0e1013 70%);
+}
+.landing-orbit-art { max-height: 29rem; margin: -2rem auto 0; }
+@media (min-width: 1024px) {
+  .landing-orbit-art {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    mask-image: linear-gradient(90deg, #0003, #0002 28%, #0007 45%, #000 55%);
+  }
+}
+.orbit-poster-stage { position: absolute; inset: 0; width: min(100%, 40rem); margin: auto; container-type: inline-size; }
+.orbit-poster-core { position: absolute; left: 42%; top: 40%; width: 16%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 31% 28%,#e1bdff,#ac71c5 20%,#512b74 58%,#1f142e 83%); box-shadow: 0 0 2rem #bd63fc30; }
+.orbit-poster-ring,.orbit-poster-path { position: absolute; left: 20%; top: 37%; width: 62%; height: 21%; border-radius: 50%; border: 3px solid #bc9ec7; transform: rotate(19deg); }
+.orbit-poster-ring.cross { transform: rotate(-29deg); border-color: #f0d8f1; }
+.orbit-poster-path { width: 135%; left: -21%; height: 31%; transform: rotate(-13deg); border: 1px solid #88678b; }
+.orbit-poster-frame { position: absolute; width: 25%; aspect-ratio: 1.56; background: center / cover url('/gameplay/coastal-drive.webp'); border: 3px solid #62596e; border-bottom: 6px solid #3d3249; border-radius: 5px; }
+.orbit-poster-frame.source { top: 33%; left: 6%; transform: rotate(-5deg); background-image: url('/gameplay/boulevard-source.webp'); }
+.orbit-poster-frame.output { right: 3%; top: 51%; transform: rotate(5deg); }
+.orbit-poster-guide { position: absolute; left: 29%; top: 69%; width: 34px; height: 42px; transform: scale(1.25); }
+.orbit-poster-guide .ledge-head { z-index: 1; animation: none; }
+.orbit-poster-book { position: absolute; left: 22px; bottom: 4px; width: 13px; height: 10px; border: 1px solid #c78cd3; background: linear-gradient(90deg,#eedac4 46%,#957689 51%,#f8e9dc 55%); transform: rotate(-17deg); }
+@media (min-width: 1024px) { .landing-orbit-art .orbit-poster-stage { margin-left: auto; margin-right: 2%; width: 54%; } }
+
+.landing-edition-title {
+  font-size: clamp(2.7rem, 5.3vw, 4.85rem);
+  line-height: 1.03;
+  letter-spacing: -.057em;
+  text-wrap: balance;
+}
+.landing-edition-glow {
+  display: inline-block;
+  padding-right: .05em;
+  color: #e6c5ff;
+}
+@supports (background-clip: text) {
+  .landing-edition-glow {
+    color: transparent;
+    background: linear-gradient(108deg, #c8a6ff 10%, #f6b7db 34%, #fff2f9 48%, #e7c3ff 61%, #ccacff 82%);
+    background-size: 210% 100%;
+    background-clip: text;
+    animation: edition-light 8s ease-in-out infinite alternate;
+  }
+}
+@keyframes edition-light { to { background-position: 100% 50%; } }
+.ecosystem-depth {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  perspective: 850px;
+}
+.ecosystem-tiles {
+  position: absolute;
+  pointer-events: none;
+  inset: -26px;
+  opacity: .62;
+  transform: rotateX(var(--depth-rx, 0deg)) rotateY(var(--depth-ry, 0deg));
+  transition: transform 320ms ease-out;
+  background-image: linear-gradient(#ab85ca20 1px, transparent 1px), linear-gradient(90deg, #ab85ca20 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse at 64% 45%, #000 10%, transparent 80%);
+}
+.ecosystem-tiles::after {
+  content: "";
+  position: absolute;
+  width: 55px;
+  height: 55px;
+  top: 57px;
+  left: 505px;
+  background: #af82d91a;
+  box-shadow: 56px 56px #af82d913, -224px 112px #af82d91a, -168px 224px #af82d913, 168px 168px #af82d926;
+  transform: translate(var(--depth-x, 0px), var(--depth-y, 0px));
+  transition: transform 360ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-edition-glow { animation: none; }
+  .ecosystem-tiles, .ecosystem-tiles::after { transition: none; transform: none; }
+}
+@media (forced-colors: active) {
+  .landing-edition-glow { color: CanvasText; }
 }

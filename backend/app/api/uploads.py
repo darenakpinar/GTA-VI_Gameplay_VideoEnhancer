@@ -50,6 +50,7 @@ async def create_upload(
     settings: SettingsDep,
     storage: StorageDep,
     factory: FactoryDep,
+    mode: Literal["standard", "gameplay"] = "standard",
 ) -> UploadOut:
     """Upload one MP4 as ``multipart/form-data`` (field ``file``).
 
@@ -78,7 +79,7 @@ async def create_upload(
                 422, "MALFORMED_VIDEO", "This file could not be read as an MP4 video. It may be damaged."
             ) from exc
         try:
-            validate_media(info, settings)
+            validate_media(info, settings, gameplay=mode == "gameplay")
         except ValidationFailure as failure:
             raise ApiError(failure.status_code, failure.code, failure.message, details=failure.details) from failure
 

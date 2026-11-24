@@ -1,0 +1,120 @@
+.gameplay-studio .surface {
+  box-shadow: none;
+}
+
+.gameplay-container {
+  position: relative;
+  width: min(100% - 2.5rem, 82rem);
+  margin-inline: auto;
+}
+
+.gameplay-hero {
+  background: #271c26;
+}
+
+.gameplay-hero-art {
+  transform-origin: 72% 48%;
+}
+
+.gameplay-guide-visual {
+  border-inline-start: 1px solid var(--border);
+  background: radial-gradient(ellipse at 55% 55%, #31263d, #151819 76%);
+}
+
+.gameplay-hero-shade {
+  background:
+    linear-gradient(90deg, rgb(14 13 17 / 95%), rgb(15 13 18 / 76%) 29%, rgb(15 13 18 / 26%) 61%, transparent 86%),
+    linear-gradient(0deg, rgb(11 12 13 / 48%), transparent 57%);
+}
+
+.gameplay-dropzone {
+  border-color: #504057;
+  background:
+    radial-gradient(ellipse at 50% 40%, #291e30 0, #19151c 51%, #131016 88%);
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.gameplay-dropzone::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 45% 35%, rgb(213 180 255 / 13%), transparent 60%);
+  content: "";
+}
+
+.gameplay-dropzone[data-dragging] {
+  border-color: var(--primary);
+  background: var(--accent);
+}
+
+.gameplay-studio .gameplay-pick {
+  border-color: #64536f;
+  background: #302638;
+  color: #f4f6ef;
+}
+
+.gameplay-studio .gameplay-pick:hover,
+.gameplay-studio .gameplay-mode-link:hover {
+  border-color: #b39ac7;
+  background: #362b40;
+}
+
+.gameplay-studio .gameplay-render {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: none;
+  font-weight: 650;
+}
+
+.gameplay-studio .gameplay-render:enabled:hover {
+  background: var(--primary-hover);
+}
+
+.gameplay-studio .gameplay-render:disabled {
+  background: #38313e;
+  color: #c4b5cf;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gameplay-hero-art {
+    animation: gameplay-camera-drift 18s ease-in-out infinite alternate;
+  }
+
+  .gameplay-hero-content {
+    animation: gameplay-intro 650ms cubic-bezier(0.21, 0.6, 0.35, 1) both;
+  }
+
+  .gameplay-dropzone::before {
+    animation: gameplay-workspace-light 10s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes gameplay-camera-drift {
+  from { transform: scale(1.01); }
+  to { transform: scale(1.08) translate3d(-0.7%, 0.5%, 0); }
+}
+
+@keyframes gameplay-intro {
+  from { opacity: 0; transform: translate3d(0, 0.8rem, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes gameplay-workspace-light {
+  from { opacity: 0.5; transform: translate3d(-9%, -4%, 0); }
+  to { opacity: 1; transform: translate3d(9%, 4%, 0); }
+}
+
+@media (max-width: 639px) {
+  .gameplay-container {
+    width: calc(100% - 2rem);
+  }
+
+  .gameplay-hero-shade {
+    background:
+      linear-gradient(0deg, #0c0d11 0%, rgb(12 13 17 / 77%) 42%, rgb(12 13 17 / 11%) 78%),
+      linear-gradient(90deg, rgb(12 13 17 / 36%), transparent 72%);
+  }
+}

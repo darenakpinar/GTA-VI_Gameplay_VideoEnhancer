@@ -27,16 +27,20 @@ from datetime import timedelta
 from pathlib import Path
 
 from rq.timeouts import JobTimeoutException
+from sqlalchemy.exc import DBAPIError
 
 from app.core.security import output_display_name
 from app.db.base import utcnow
 from app.db.models import AssetKind, EnhancementJob, JobStatus, MediaAsset
 from app.db.session import session_scope
-from app.processing.base import EngineContext, EnhancementEngine, JobCancelled, ProcessingError
+from app.processing.base import EngineContext, EnhancementEngine, JobCancelled, ProcessingError, QualifiedInput
+from app.processing.gameplay_engine import GAMEPLAY_ID, GameplayEngine
 from app.processing.probe import ProbeError, probe_video
 from app.processing.registry import UnknownEngine, create_engine
 from app.services import jobs
 from app.services.queue import QueueUnavailable, enqueue_job
+from app.services.quota import fits_storage_quota
+from app.services.sessions import lock_owner
 from app.services.storage import ObjectNotFound, StorageError, new_storage_key
 from app.services.validation import ValidationFailure, validate_media
 
@@ -56,7 +60,9 @@ class _Snapshot:
     attempt_count: int
     max_attempts: int
     input_key: str
+    input_sha256: str
     input_name: str
+    source_profile: QualifiedInput
     created_at_ts: float
     queued_at_ts: float
     retention_remaining: timedelta
@@ -94,7 +100,10 @@ class _Heartbeat(threading.Thread):
                 return
             try:
                 with session_scope(self._runtime.sessions) as session:
-                    cancel = jobs.heartbeat(session, self._job_id, self._token, self.progress)
+                    cancel = jobs.heartbeat(
+                        session, self._job_id, self._token, self.progress,
+                        lease_seconds=self._runtime.settings.stale_job_seconds,
+                    )
             except jobs.ClaimLost:
                 self.lost = True
                 self._engine.cancel()
@@ -121,11 +130,23 @@ class JobRunner:
 
     # --- public -------------------------------------------------------------
 
-    def run(self, job_id: uuid.UUID) -> str:
+    def run(self, job_id: uuid.UUID, *, expected_attempt: int | None = None) -> str:
         rt, settings = self.rt, self.rt.settings
+        gameplay = None
+        with session_scope(rt.sessions) as session:
+            candidate = session.get(EnhancementJob, job_id)
+            if candidate is None or candidate.job_status is not JobStatus.QUEUED:
+                return "skipped"
+            source = QualifiedInput(candidate.input_asset.width, candidate.input_asset.height, candidate.upscale_factor, candidate.target_height)
+            if candidate.engine == GAMEPLAY_ID:
+                gameplay = GameplayEngine(settings.gameplay_worker_path)
+        if gameplay is not None and not gameplay.select_ready_profile(source):
+            # Keep the job queued without using an attempt. Maintenance resends
+            # the delivery if capacity is freed or another eligible worker joins.
+            return "waiting"
 
         with session_scope(rt.sessions) as session:
-            token = jobs.claim_job(session, job_id, self.worker_id)
+            token = jobs.claim_job(session, job_id, self.worker_id, expected_attempt=expected_attempt)
             if token is None:
                 logger.info("job not claimable; skipping", extra={"job_id": str(job_id)})
                 return "skipped"
@@ -139,7 +160,9 @@ class JobRunner:
                 attempt_count=job.attempt_count,
                 max_attempts=job.max_attempts,
                 input_key=job.input_asset.storage_key,
+                input_sha256=job.input_asset.sha256,
                 input_name=job.input_asset.display_name,
+                source_profile=source,
                 created_at_ts=job.created_at.timestamp(),
                 queued_at_ts=job.queued_at.timestamp(),
                 retention_remaining=timedelta(hours=settings.asset_retention_hours),
@@ -148,13 +171,14 @@ class JobRunner:
         claimed_at = time.time()
         started = time.monotonic()
         work_dir = settings.work_dir / "jobs" / f"{job_id.hex}-{token.hex[:8]}"
-        work_dir.mkdir(parents=True, exist_ok=True)
         stored_key: str | None = None
         heartbeat: _Heartbeat | None = None
 
+        trace = {"job_id": str(job_id), "attempt": snapshot.attempt_count, "worker_id": self.worker_id}
         try:
+            work_dir.mkdir(parents=True, exist_ok=True)
             try:
-                engine = create_engine(snapshot.engine, settings)
+                engine = gameplay if gameplay is not None else create_engine(snapshot.engine, settings)
             except UnknownEngine as exc:
                 raise ProcessingError("ENGINE_UNAVAILABLE", "That processing mode is not available.") from exc
             available = engine.availability()
@@ -188,6 +212,7 @@ class JobRunner:
             input_path = work_dir / "input.mp4"
             try:
                 rt.storage.fetch_to(snapshot.input_key, input_path)
+                logger.info("input staged", extra=trace)
             except ObjectNotFound as exc:
                 raise ProcessingError("INPUT_UNAVAILABLE", "The uploaded video is no longer available.") from exc
             try:
@@ -197,7 +222,7 @@ class JobRunner:
             except ProbeError as exc:
                 raise ProcessingError("INPUT_INVALID", "The uploaded video could not be read.") from exc
             try:
-                validate_media(info, settings)
+                validate_media(info, settings, gameplay=snapshot.engine == GAMEPLAY_ID)
             except ValidationFailure as exc:
                 raise ProcessingError(exc.code, exc.message) from exc
 
@@ -208,6 +233,7 @@ class JobRunner:
                 input_info=info,
                 preset=snapshot.preset,
                 upscale_factor=snapshot.upscale_factor,
+                target_height=snapshot.source_profile.target_height,
                 ffmpeg_path=settings.ffmpeg_path,
                 ffprobe_path=settings.ffprobe_path,
                 ffmpeg_threads=settings.ffmpeg_threads,
@@ -216,6 +242,7 @@ class JobRunner:
                 on_stage=enter_stage,
                 on_progress=set_progress,
                 should_cancel=should_cancel,
+                input_sha256=snapshot.input_sha256,
             )
             engine.validate_input(ctx)
             ctx.check()
@@ -236,6 +263,7 @@ class JobRunner:
             key = new_storage_key(AssetKind.PROCESSED.value)
             rt.storage.put_file(key, output.path)
             stored_key = key
+            logger.info("output staged", extra=trace)
 
             heartbeat.stop()
             now = utcnow()
@@ -246,7 +274,7 @@ class JobRunner:
                 kind=AssetKind.PROCESSED.value,
                 storage_backend=rt.storage.backend,
                 storage_key=key,
-                display_name=output_display_name(snapshot.input_name, snapshot.upscale_factor),
+                display_name=output_display_name(snapshot.input_name, snapshot.upscale_factor, snapshot.source_profile.target_height),
                 content_type="video/mp4",
                 size_bytes=output.info.size_bytes,
                 sha256=digest,
@@ -262,11 +290,15 @@ class JobRunner:
                 expires_at=now + snapshot.retention_remaining,
             )
             with session_scope(rt.sessions) as session:
+                lock_owner(session, snapshot.owner_id)
+                if not fits_storage_quota(session, snapshot.owner_id, asset.size_bytes, settings.max_owner_storage_bytes):
+                    raise ProcessingError("STORAGE_QUOTA_EXCEEDED", "The output exceeds your storage allowance.")
                 jobs.complete_job(
                     session,
                     job_id,
                     token,
                     asset,
+                    lease_seconds=settings.stale_job_seconds,
                     event_data={
                         "engine": snapshot.engine,
                         "queue_wait_seconds": round(claimed_at - snapshot.queued_at_ts, 3),
@@ -279,12 +311,11 @@ class JobRunner:
                         "output_height": output.info.height,
                         **output.metrics,
                     },
-                    now=now,
                 )
             stored_key = None  # The database row owns the object now.
             return "completed"
 
-        except JobCancelled:
+        except (JobCancelled, jobs.CancelPending):
             if heartbeat is not None and heartbeat.lost:
                 return self._lost(job_id)
             return self._finish_cancelled(job_id, token, heartbeat)
@@ -304,6 +335,8 @@ class JobRunner:
             )
             return self._finish_failed(job_id, token, snapshot, error, heartbeat)
         except Exception as exc:  # noqa: BLE001 - every job must reach a recorded outcome
+            if isinstance(exc, DBAPIError) and exc.connection_invalidated:
+                stored_key = None  # A lost commit acknowledgement requires later orphan reconciliation.
             logger.exception("unexpected error while processing", extra={"job_id": str(job_id)})
             error = ProcessingError(
                 "INTERNAL_ERROR",
@@ -327,7 +360,7 @@ class JobRunner:
 
     def _advance(self, job_id: uuid.UUID, token: uuid.UUID, status: JobStatus) -> None:
         with session_scope(self.rt.sessions) as session:
-            jobs.transition(session, job_id, status, claim_token=token)
+            jobs.transition(session, job_id, status, claim_token=token, lease_seconds=self.rt.settings.stale_job_seconds)
 
     def _lost(self, job_id: uuid.UUID) -> str:
         logger.warning("claim lost; abandoning attempt", extra={"job_id": str(job_id), "worker_id": self.worker_id})
@@ -338,7 +371,8 @@ class JobRunner:
             heartbeat.stop()
         try:
             with session_scope(self.rt.sessions) as session:
-                jobs.transition(session, job_id, JobStatus.CANCELLED, claim_token=token, event_data={"by": "owner"})
+                jobs.transition(session, job_id, JobStatus.CANCELLED, claim_token=token, event_data={"by": "owner"},
+                                lease_seconds=self.rt.settings.stale_job_seconds)
         except jobs.ClaimLost:
             return self._lost(job_id)
         return "cancelled"
@@ -354,11 +388,16 @@ class JobRunner:
         if heartbeat is not None:
             heartbeat.stop()
         settings = self.rt.settings
-        detail = {"error_code": error.code, **error.detail}
+        detail = {"error_code": error.code, "retryable": error.retryable}
+        for key in ("reason", "exception", "returncode", "worker_code"):
+            if key in error.detail:
+                detail[key] = str(error.detail[key])[:160]
         try:
             if error.retryable and snapshot.attempt_count < snapshot.max_attempts:
+                delay = settings.retry_backoff_seconds * snapshot.attempt_count
                 with session_scope(self.rt.sessions) as session:
-                    jobs.release_for_retry(session, job_id, token, event_data=detail)
+                    jobs.release_for_retry(session, job_id, token, event_data=detail, delay_seconds=delay,
+                                           lease_seconds=settings.stale_job_seconds)
                 try:
                     enqueue_job(
                         self.rt.redis,
@@ -366,7 +405,8 @@ class JobRunner:
                         job_id,
                         engine_id=snapshot.engine,
                         attempt_count=snapshot.attempt_count,
-                        delay_seconds=settings.retry_backoff_seconds * snapshot.attempt_count,
+                        delay_seconds=delay,
+                        source=snapshot.source_profile,
                     )
                 except QueueUnavailable:
                     # The job is QUEUED in the database; maintenance re-sends it when Redis is back.
@@ -380,10 +420,13 @@ class JobRunner:
                     code=error.code,
                     message=error.message,
                     retryable=error.retryable,
+                    lease_seconds=settings.stale_job_seconds,
                     claim_token=token,
                     event_data=detail,
                 )
             return "failed"
+        except jobs.CancelPending:
+            return self._finish_cancelled(job_id, token, heartbeat)
         except jobs.ClaimLost:
             return self._lost(job_id)
 

@@ -4,10 +4,8 @@ The queue carries a job id and nothing else. All job state lives in the
 database, so losing Redis loses no data: ``resend_waiting_jobs`` rebuilds the
 queue from the QUEUED rows.
 
-Routing is one function, :func:`queue_name_for`. Today every engine shares one
-queue. When the GPU workers come online it can return a queue per capability
-(for example by minimum VRAM), and each worker listens only to the queues it
-can serve. Nothing else in the API or the worker needs to change.
+Standard and AI restoration use distinct queues. Gameplay queues are keyed by source
+size and scale so workers only receive profiles they have qualified.
 """
 
 from __future__ import annotations
@@ -24,6 +22,8 @@ from rq.job import Job
 from rq.job import JobStatus as RQStatus
 
 from app.core.config import Settings
+from app.processing.base import QualifiedInput
+from app.processing.gameplay_engine import GAMEPLAY_ID, GAMEPLAY_INPUTS
 
 logger = logging.getLogger("forge.queue")
 
@@ -35,8 +35,13 @@ class QueueUnavailable(Exception):
     pass
 
 
-def queue_name_for(settings: Settings, engine_id: str) -> str:  # noqa: ARG001 - engine routing is future work
-    return settings.queue_name
+def queue_name_for(settings: Settings, engine_id: str, source: QualifiedInput | None = None) -> str:
+    if engine_id == GAMEPLAY_ID:
+        if source not in GAMEPLAY_INPUTS:
+            raise ValueError("A gameplay queue requires a supported input profile")
+        target = f"{source.target_height}p" if source.target_height else f"{source.upscale_factor}x"
+        return f"{settings.queue_name}-gameplay-{source.width}x{source.height}-{target}"
+    return settings.queue_name if engine_id == "standard" else f"{settings.queue_name}-{engine_id}"
 
 
 def message_id(job_id: uuid.UUID, attempt_count: int) -> str:
@@ -52,9 +57,10 @@ def enqueue_job(
     engine_id: str,
     attempt_count: int,
     delay_seconds: int = 0,
+    source: QualifiedInput | None = None,
 ) -> bool:
     """Send a job to the workers. Returns False if this attempt was already queued."""
-    queue = Queue(queue_name_for(settings, engine_id), connection=redis)
+    queue = Queue(queue_name_for(settings, engine_id, source), connection=redis)
     options = {
         "job_id": message_id(job_id, attempt_count),
         "unique": True,
@@ -72,6 +78,7 @@ def enqueue_job(
         return False
     except RedisError as exc:
         raise QueueUnavailable("queue is unreachable") from exc
+    logger.info("job dispatched", extra={"job_id": str(job_id), "generation": attempt_count, "queue": queue.name})
     return True
 
 
@@ -96,4 +103,5 @@ def message_is_pending(redis: Redis, job_id: uuid.UUID, attempt_count: int) -> b
 
 
 def queue_depth(redis: Redis, settings: Settings) -> int:
-    return Queue(settings.queue_name, connection=redis).count
+    names = [settings.queue_name, queue_name_for(settings, "ai"), *(queue_name_for(settings, GAMEPLAY_ID, source) for source in GAMEPLAY_INPUTS)]
+    return sum(Queue(name, connection=redis).count for name in names)

@@ -1,8 +1,9 @@
 # FORGE / ClipRescue — GPU integration plan
 
-**Status: not started.** No AI model runs anywhere in this repository. The only
-processing mode that exists is Standard Enhancement, which is conventional
-FFmpeg filtering. This document describes what is already in place for AI
+**Studio restoration status:** The public Studio currently runs Standard
+Enhancement with conventional FFmpeg filtering. The standalone [gameplay
+interpolation worker](../interpolation/README.md) has its own model export and
+GPU qualification workflow. This document describes what is already in place for AI
 restoration, what remains, and which models are candidates.
 
 Nothing here was run on NVIDIA hardware. Both GPU hosts were unreachable during
@@ -79,11 +80,10 @@ need the API host's filesystem, and the API never needs theirs.
    base with PyTorch; run with the NVIDIA Container Toolkit. Add a `worker-gpu`
    Compose service with `deploy.resources.reservations.devices`. Not written
    yet, because it cannot be built or tested on the Mac.
-5. **Route by capability.** `queue_name_for()` in `services/queue.py` currently
-   returns one queue. Return a queue per requirement (for example `gpu8`,
-   `gpu16`) from `EngineInfo.min_vram_mb`, and start each worker on the queues
-   its card can serve. The 16 GB worker can listen to both. This is a few lines;
-   it was left out because there is nothing to route yet.
+5. **Route by capability.** Generic restoration has its own engine queue. Gameplay
+   workers consume queues for their qualified resolution and scale and check
+   current free memory before claiming. Further restoration models with distinct
+   memory requirements will need separate qualified profiles.
 6. **Measure on real hardware.** VRAM peak, seconds per output minute, failure
    modes (out-of-memory in particular). Set `min_vram_mb`, tile and chunk sizes
    and `FORGE_JOB_TIMEOUT_SECONDS` from those numbers. `job_events.data`
@@ -231,3 +231,38 @@ considered and not built. It was explicitly non-blocking, and without a
 licensed model chosen it would have been validation work on weights that might
 not ship. The `InferenceBackend` interface does not assume CUDA, so a small MPS
 backend can be added for development once a model is selected.
+
+## GTA 6 Studio worker
+
+Build the combined worker image from the repository root:
+
+```sh
+docker build -t forge-interpolate:local interpolation
+docker build -f backend/Dockerfile.gameplay -t forge-gameplay:local backend
+image_id=$(docker image inspect --format '{{.Id}}' forge-gameplay:local)
+```
+
+Follow the model export and qualification commands in the [interpolation guide](../interpolation/README.md)
+using `forge-gameplay:local` as the image and passing its image ID as
+`FORGE_IMAGE_DIGEST`. Override the entrypoint with `--entrypoint python` for model
+export and benchmarking. Qualify native output and each 720p or 1080p upscale
+target (`1440` or `2160`) independently. Use one assigned NVIDIA GPU per
+worker and mount model and approved qualification files read-only at runtime.
+
+Apply `alembic upgrade head` to the API database before starting the worker.
+Set the same database, Redis, and storage settings as the Studio API in a worker
+environment file. For a remote worker use shared object storage. The worker runs
+as UID 10001, so any bind mounts for scratch and reports must be writable by that UID.
+
+```sh
+docker run --rm --gpus device=0 --env-file /path/to/worker.env \
+  -e FORGE_IMAGE_DIGEST="$image_id" \
+  -v "$PWD/models:/models:ro" -v "$PWD/qualifications:/qualifications:ro" \
+  -v "$PWD/reports:/reports" forge-gameplay:local
+```
+
+Studio enables an export option after the corresponding qualified profile is
+advertised by an online worker. Gameplay queues match source dimensions and
+scale, and jobs wait if available VRAM drops below the measured requirement.
+Restart the worker after changing its installed profiles so it subscribes to
+the matching queues.

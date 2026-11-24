@@ -1,7 +1,8 @@
 import Link from "next/link";
+import { GAMEPLAY_LINKS } from "@/lib/config/site";
 import {
   ArrowRight,
-  Camera,
+  ScanLine,
   Clapperboard,
   Cpu,
   Database,
@@ -21,6 +22,7 @@ import { API_BASE_URL } from "@/lib/config/site";
 import { SectionHeader } from "@/components/layout/section";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
+import { EcosystemSurface } from "./ecosystem-surface";
 import { FeatureGlyph, type GlyphKind } from "./feature-glyph";
 
 /* -------------------------------------------------------------------------- */
@@ -71,12 +73,13 @@ export function Features() {
               as="li"
               key={feature.title}
               delay={index * 0.07}
+              ledge
               className="group/feature flex flex-col rounded-2xl border border-border-tint bg-background p-6 transition-[box-shadow,transform,border-color] duration-300 hover:-translate-y-1 hover:border-primary/30 hover:shadow-lift"
             >
               <FeatureGlyph kind={feature.glyph} className="-ml-3" />
               <h3 className="mt-4 text-base font-semibold text-foreground">{feature.title}</h3>
               <p className="mt-2 flex-1 text-sm leading-relaxed text-muted-foreground">{feature.body}</p>
-              <p className="mt-5 font-mono text-[0.68rem] tracking-[0.1em] text-slate-500 uppercase">
+              <p className="mt-5 font-mono text-[0.68rem] tracking-[0.1em] text-muted-foreground uppercase">
                 Requires GPU backend
               </p>
             </Reveal>
@@ -131,7 +134,7 @@ export function HowItWorks() {
           className="absolute top-7 right-[16.66%] left-[16.66%] hidden h-px bg-gradient-to-r from-border-tint via-primary/40 to-border-tint md:block"
         />
         {STEPS.map((step, index) => (
-          <Reveal as="li" key={step.title} delay={index * 0.1} className="relative flex flex-col items-center text-center">
+          <Reveal ledge as="li" key={step.title} delay={index * 0.1} className="relative flex flex-col items-center text-center">
             <span className="relative flex size-14 items-center justify-center rounded-2xl border border-border-tint bg-card text-primary shadow-soft">
               <step.icon aria-hidden className="size-6" />
               <span className="absolute -top-2 -right-2 flex size-6 items-center justify-center rounded-full bg-graphite font-mono text-[0.7rem] font-medium text-white">
@@ -172,7 +175,7 @@ export function UseCases() {
       />
       <ul className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {USE_CASES.map((item, index) => (
-          <Reveal as="li" key={item.title} delay={index * 0.05} className="surface p-5">
+          <Reveal ledge as="li" key={item.title} delay={index * 0.05} className="surface p-5">
             <item.icon aria-hidden className="size-5 text-primary" />
             <h3 className="mt-4 text-sm font-semibold text-foreground">{item.title}</h3>
             <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{item.body}</p>
@@ -203,29 +206,28 @@ export function Technology() {
           <div>
             <SectionHeader
               eyebrow="Technology"
-              title="Specialised models on hardware we run"
-              description="FORGE plans to run AI video-restoration models on dedicated GPU servers that we own and operate, rather than renting general-purpose capacity."
+              title="Four edge servers for one frame pipeline"
+              description="The FORGE edge cluster is a design for four dedicated AI servers. Each node takes on a different part of a gameplay export."
             />
             <div className="mt-6 flex flex-col gap-4 text-sm leading-relaxed text-muted-foreground">
               <p>
-                Each clip is planned to move through a fixed pipeline: validation, frame preparation,
-                model inference, encoding and delivery. The Studio already reports those stages, so
-                the interface will not change when real processing arrives.
+                Frame preparation feeds the interpolation worker. The scaling worker can then
+                resize those frames before the export worker encodes the finished clip.
               </p>
               <p>
-                We have not published performance figures because the pipeline is not running on
-                production hardware yet. Measurements will come from real jobs, not estimates.
+                This concept budgets 16 GB of GPU memory per worker. Open Studio to see which
+                processing profiles currently have a qualified worker online.
               </p>
             </div>
             <Button asChild variant="outline" className="mt-8">
-              <Link href="/studio">
+              <Link href={GAMEPLAY_LINKS.workspace}>
                 See the workflow in the Studio
                 <ArrowRight />
               </Link>
             </Button>
           </div>
 
-          <Reveal className="rounded-3xl border border-border-tint bg-background p-6 sm:p-8">
+          <Reveal ledge className="rounded-3xl border border-border-tint bg-background p-6 sm:p-8">
             <div className="flex items-center justify-between gap-3">
               <h3 className="text-sm font-semibold text-foreground">Planned processing path</h3>
               <StatusPill tone="neutral">Planned architecture</StatusPill>
@@ -252,19 +254,16 @@ export function Technology() {
             </ol>
 
             <dl className="mt-6 grid gap-3 border-t border-border pt-6 sm:grid-cols-2">
-              {[
-                ["GPU server 1", "NVIDIA RTX 4060 Ti · 8 GB VRAM"],
-                ["GPU server 2", "NVIDIA RTX 3080 Mobile · 16 GB VRAM"],
-              ].map(([term, value]) => (
-                <div key={term} className="rounded-xl border border-border bg-card px-4 py-3">
-                  <dt className="font-mono text-[0.68rem] tracking-[0.1em] text-muted-foreground uppercase">{term}</dt>
-                  <dd className="mt-1 text-sm font-medium text-foreground">{value}</dd>
+              {["Frame preparation", "Interpolation", "Upscaling", "Export"].map((role, index) => (
+                <div key={role} className="rounded-xl border border-border bg-card px-4 py-3">
+                  <dt className="font-mono text-[0.68rem] tracking-[0.1em] text-primary uppercase">Edge AI server 0{index + 1}</dt>
+                  <dd className="mt-1 text-sm font-medium text-foreground">{role}</dd>
+                  <dd className="mt-1 text-xs text-muted-foreground">GeForce RTX 5090 · 32 GB GDDR7</dd>
                 </div>
               ))}
             </dl>
             <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-              The first deployment is planned for two FORGE-owned servers. Neither is connected to
-              this preview.
+              Proposed hardware configuration. Studio reports live availability separately.
             </p>
           </Reveal>
         </div>
@@ -280,47 +279,48 @@ export function Technology() {
 export function EcosystemIntro() {
   return (
     <section className="container-page py-20 sm:py-28">
-      <Reveal className="relative overflow-hidden rounded-[2rem] border border-border-tint bg-card p-8 shadow-soft sm:p-12">
-        <div aria-hidden className="grid-backdrop pointer-events-none absolute inset-0 opacity-70" />
-        <div className="relative grid gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
-          <div>
-            <p className="eyebrow">Ecosystem</p>
-            <h2 className="mt-3 text-3xl leading-[1.12] font-semibold tracking-[-0.03em] text-foreground sm:text-[2.5rem]">
-              ClipRescue is the first step
-            </h2>
-            <p className="mt-4 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-              FORGE is the technology brand behind ClipRescue. Over time it may grow into image
-              restoration, media-processing APIs and creator-made workflows, supported by a planned
-              ecosystem token, $FORGE.
-            </p>
-            <Button asChild variant="outline" className="mt-8">
-              <Link href="/ecosystem">
-                Read the roadmap
-                <ArrowRight />
-              </Link>
-            </Button>
-          </div>
+      <Reveal ledge>
+        <EcosystemSurface>
+          <div className="relative grid gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
+            <div>
+              <p className="eyebrow">Ecosystem</p>
+              <h2 className="mt-3 text-3xl leading-[1.12] font-semibold tracking-[-0.03em] text-foreground sm:text-[2.5rem]">
+                How FORGE agents learn together
+              </h2>
+              <p className="mt-4 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+                In Model Lab, one agent cleans a batch of frames and passes it to a trainer.
+                An evaluator checks the next model for flicker and sends difficult scenes back
+                for another pass. Sharing prepared frames and retrying only the misses is how
+                FORGE aims to cut GPU time and training costs.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center gap-5">
+                <Button asChild variant="outline">
+                  <Link href="/model-lab">Explore Model Lab <ArrowRight /></Link>
+                </Button>
+                <Link className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" href="/ecosystem">Read the roadmap</Link>
+              </div>
+            </div>
 
-          <ul className="flex flex-col gap-3">
-            {[
-              { icon: Camera, name: "ClipRescue", detail: "AI video enhancement", status: "Phase 1 preview", tone: "blue" },
-              { icon: Network, name: "FORGE platform", detail: "APIs, workflows, marketplace", status: "Exploring", tone: "neutral" },
-              { icon: Database, name: "$FORGE", detail: "Ecosystem utility token", status: "Planned / coming soon", tone: "amber" },
-            ].map((item) => (
-              <li
-                key={item.name}
-                className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-border bg-background px-4 py-3.5"
-              >
-                <item.icon aria-hidden className="size-5 shrink-0 text-primary" />
-                <div className="min-w-0 flex-1 basis-40">
-                  <p className="text-sm font-semibold text-foreground">{item.name}</p>
-                  <p className="text-xs text-muted-foreground">{item.detail}</p>
-                </div>
-                <StatusPill tone={item.tone as React.ComponentProps<typeof StatusPill>["tone"]}>{item.status}</StatusPill>
-              </li>
-            ))}
-          </ul>
-        </div>
+            <ul className="flex flex-col gap-3">
+              {[
+                { icon: Database, name: "Dataset agents", detail: "Clean, deduplicate and share frame batches" },
+                { icon: Cpu, name: "Training agents", detail: "Train model candidates on shared batches" },
+                { icon: ScanLine, name: "Evaluation agents", detail: "Score the motion and return difficult frames" },
+              ].map((item) => (
+                <li
+                  key={item.name}
+                  className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-border bg-background px-4 py-3.5"
+                >
+                  <item.icon aria-hidden className="size-5 shrink-0 text-primary" />
+                  <div className="min-w-0 flex-1 basis-40">
+                    <p className="text-sm font-semibold text-foreground">{item.name}</p>
+                    <p className="text-xs text-muted-foreground">{item.detail}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </EcosystemSurface>
       </Reveal>
     </section>
   );
@@ -333,7 +333,7 @@ export function EcosystemIntro() {
 export function FinalCta() {
   return (
     <section className="container-page pb-24 sm:pb-32">
-      <Reveal className="relative overflow-hidden rounded-[2rem] bg-graphite px-8 py-14 text-center sm:px-12 sm:py-20">
+      <Reveal ledge className="relative overflow-hidden rounded-[2rem] bg-graphite px-8 py-14 text-center sm:px-12 sm:py-20">
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_80%_at_50%_0%,rgb(37_99_235/0.5),transparent_70%)]"
@@ -349,7 +349,7 @@ export function FinalCta() {
               : "Load a video, explore the settings and walk through the workflow. It runs in demo mode, entirely in your browser."}
           </p>
           <div className="mt-9 flex flex-col justify-center gap-3 sm:flex-row">
-            <Button asChild size="lg" className="bg-lime text-lime-950 shadow-none hover:bg-[#c8ff66]">
+            <Button asChild size="lg" className="shadow-none">
               <Link href="/studio">
                 Start Enhancing
                 <ArrowRight />

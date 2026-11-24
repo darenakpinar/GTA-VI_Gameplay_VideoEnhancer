@@ -25,6 +25,7 @@ from redis import Redis
 from rq import Queue
 from rq.worker import SimpleWorker
 from sqlalchemy import Engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
@@ -129,8 +130,25 @@ class Env:
 
 
 @pytest.fixture
-def env(tmp_path: Path) -> Iterator[Env]:
-    database_url = POSTGRES_URL or f"sqlite:///{tmp_path / 'forge.db'}"
+def database_url(tmp_path: Path) -> Iterator[str]:
+    if not POSTGRES_URL:
+        yield f"sqlite:///{tmp_path / 'forge.db'}"
+        return
+    schema = f"forge_test_{uuid.uuid4().hex}"
+    engine = build_engine(POSTGRES_URL)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
+        url = make_url(POSTGRES_URL).update_query_dict({"options": f"-csearch_path={schema}"})
+        yield url.render_as_string(hide_password=False)
+    finally:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        engine.dispose()
+
+
+@pytest.fixture
+def env(tmp_path: Path, database_url: str) -> Iterator[Env]:
     settings = Settings(
         _env_file=None,
         environment="test",
@@ -145,7 +163,6 @@ def env(tmp_path: Path) -> Iterator[Env]:
         max_active_jobs_per_owner=5,
     )
     engine = build_engine(database_url)
-    Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
     storage = LocalStorage(settings.storage_root)
@@ -157,7 +174,6 @@ def env(tmp_path: Path) -> Iterator[Env]:
         yield Env(settings, engine, sessions, storage, redis, runtime, app)
     finally:
         set_runtime(None)
-        Base.metadata.drop_all(engine)
         engine.dispose()
 
 

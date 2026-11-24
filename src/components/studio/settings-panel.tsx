@@ -111,13 +111,13 @@ export function SettingsPanel({
                   )}
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <span className={cn("text-sm font-medium", mode.available ? "text-foreground" : "text-slate-500")}>
+                    <span className={cn("text-sm font-medium", mode.available ? "text-foreground" : "text-muted-foreground")}>
                       {mode.label}
                     </span>
                     <span
                       className={cn(
                         "shrink-0 font-mono text-xs",
-                        mode.available ? "text-accent-foreground" : "text-slate-500",
+                        mode.available ? "text-accent-foreground" : "text-muted-foreground",
                       )}
                     >
                       {mode.available ? (mode.kind === "ai" ? "AI model" : "Conventional") : "Not available"}
@@ -196,7 +196,7 @@ export function SettingsPanel({
             data-testid="output-dimensions"
             className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3.5 py-3 font-mono text-[0.8125rem] tabular-nums"
           >
-            <span className={metadata ? "text-slate-600" : "text-slate-400"}>
+            <span className={metadata ? "text-muted-foreground" : "text-slate-400"}>
               {metadata ? formatResolution(metadata.width, metadata.height) : "—"}
             </span>
             <ArrowRight aria-hidden className="size-3.5 shrink-0 text-slate-400" />

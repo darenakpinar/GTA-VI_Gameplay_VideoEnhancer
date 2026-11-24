@@ -17,6 +17,7 @@ import { Reveal } from "@/components/layout/reveal";
 import { PageHero, SectionHeader } from "@/components/layout/section";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
+import { FREE_CLIP_SECONDS } from "@/lib/config/limits";
 import { API_BASE_URL } from "@/lib/config/site";
 
 export const metadata: Metadata = {
@@ -81,8 +82,8 @@ const VISION: { icon: typeof Film; title: string; body: string; status: string; 
 
 const UTILITY = [
   {
-    title: "Paying for enhancement",
-    body: "Using $FORGE as one way to purchase enhancement services.",
+    title: "Longer clip exports",
+    body: `A verified wallet holding the minimum FORGE balance qualifies for exports longer than ${FREE_CLIP_SECONDS} seconds.`,
   },
   {
     title: "Premium ecosystem features",
@@ -104,7 +105,7 @@ const UTILITY = [
 
 const NOT_TODAY = [
   "No token has been issued, and there is no sale, presale or airdrop.",
-  "This site has no wallet connection, staking, trading or purchase features.",
+  "Holder access uses a wallet signature and a read-only balance check.",
   "There is no price, supply, market cap or holder data, because none exists.",
   "$FORGE is not an investment product. We make no promise of appreciation or returns.",
 ] as const;
@@ -130,7 +131,7 @@ const TODAY = LIVE
 
 const LATER = [
   "Real AI enhancement on dedicated GPU servers",
-  "Accounts, plans and credit-based pricing",
+  "Wallet-based holder access for longer exports",
   "A public API for media processing",
   "Additional products beyond video",
   "$FORGE and any token-based functionality",
@@ -156,7 +157,7 @@ const PHASES = [
   {
     label: "Phase 3",
     title: "Accounts, pricing and API",
-    body: "Sign-in, plans and credits, and programmatic access.",
+    body: "Wallet verification for longer exports and programmatic access.",
     status: "Planned",
     tone: "neutral" as Tone,
   },
@@ -199,7 +200,7 @@ export default function EcosystemPage() {
             </StatusPill>
             <ul className="mt-5 flex flex-col gap-3">
               {TODAY.map((item) => (
-                <li key={item} className="flex gap-3 text-sm leading-relaxed text-slate-700">
+                <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
                   <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
                   {item}
                 </li>
@@ -212,7 +213,7 @@ export default function EcosystemPage() {
             </StatusPill>
             <ul className="mt-5 flex flex-col gap-3">
               {LATER.map((item) => (
-                <li key={item} className="flex gap-3 text-sm leading-relaxed text-slate-700">
+                <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
                   <CircleDashed aria-hidden className="mt-0.5 size-4 shrink-0 text-slate-400" />
                   {item}
                 </li>
@@ -269,7 +270,7 @@ export default function EcosystemPage() {
                 <h3 className="text-sm font-semibold text-foreground">To be clear about today</h3>
                 <ul className="mt-4 flex flex-col gap-3">
                   {NOT_TODAY.map((item) => (
-                    <li key={item} className="flex gap-3 text-sm leading-relaxed text-slate-700">
+                    <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
                       <Minus aria-hidden className="mt-0.5 size-4 shrink-0 text-slate-400" />
                       {item}
                     </li>

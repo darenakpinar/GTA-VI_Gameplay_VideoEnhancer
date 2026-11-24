@@ -98,6 +98,20 @@ class EngineInfo:
     min_vram_mb: int = 0
 
 
+@dataclass(frozen=True, order=True)
+class QualifiedInput:
+    width: int
+    height: int
+    upscale_factor: int
+    target_height: int = 0
+
+    @property
+    def output_size(self) -> tuple[int, int]:
+        if self.target_height:
+            return self.target_height * 16 // 9, self.target_height
+        return even(self.width * self.upscale_factor), even(self.height * self.upscale_factor)
+
+
 @dataclass(frozen=True)
 class Availability:
     available: bool
@@ -135,14 +149,16 @@ class EngineContext:
     on_progress: Callable[[float | None], None] = lambda _fraction: None
     #: Returns True when the job should stop. May raise if the job was taken away.
     should_cancel: Callable[[], bool] = lambda: False
+    input_sha256: str | None = None
+    target_height: int = 0
 
     @property
     def output_width(self) -> int:
-        return even(self.input_info.width * self.upscale_factor)
+        return QualifiedInput(self.input_info.width, self.input_info.height, self.upscale_factor, self.target_height).output_size[0]
 
     @property
     def output_height(self) -> int:
-        return even(self.input_info.height * self.upscale_factor)
+        return QualifiedInput(self.input_info.width, self.input_info.height, self.upscale_factor, self.target_height).output_size[1]
 
     def enter_stage(self, status: JobStatus) -> None:
         self.on_stage(status)

@@ -42,7 +42,7 @@ export class HttpEnhancementClient implements EnhancementApi {
       const body = new FormData();
       body.append("file", file, file.name);
 
-      xhr.open("POST", `${this.base}/uploads`);
+      xhr.open("POST", `${this.base}/uploads${options.mode === "gameplay" ? "?mode=gameplay" : ""}`);
       xhr.responseType = "json";
       xhr.withCredentials = true;
       xhr.upload.onprogress = (event) => {
@@ -74,8 +74,8 @@ export class HttpEnhancementClient implements EnhancementApi {
         uploadId: request.videoId,
         preset: request.settings.preset,
         upscaleFactor: request.settings.scale,
-        // Conventional FFmpeg processing: the only mode the backend offers until a GPU worker is connected.
-        mode: "standard",
+        targetHeight: request.settings.targetHeight,
+        mode: request.settings.mode ?? "standard",
       }),
     });
     return toJob(job);
@@ -120,8 +120,8 @@ export class HttpEnhancementClient implements EnhancementApi {
     return (await this.getJob(jobId)).result;
   }
 
-  async listJobs(): Promise<EnhancementJob[]> {
-    return (await this.request<WireJob[]>("/jobs")).map(toJob);
+  async listJobs(after?: string): Promise<EnhancementJob[]> {
+    return (await this.request<WireJob[]>(after ? `/jobs?after=${encodeURIComponent(after)}` : "/jobs")).map(toJob);
   }
 
   async deleteJob(jobId: string): Promise<void> {

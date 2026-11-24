@@ -85,6 +85,7 @@ def sanitize_display_name(raw: str | None, fallback: str = "video.mp4") -> str:
     return name
 
 
-def output_display_name(source_name: str, upscale_factor: int) -> str:
+def output_display_name(source_name: str, upscale_factor: int, target_height: int = 0) -> str:
     stem = source_name.rsplit(".", 1)[0] if "." in source_name else source_name
-    return f"{stem[:180]}-forge-{upscale_factor}x.mp4"
+    output = f"{target_height}p" if target_height else f"{upscale_factor}x"
+    return f"{stem[:180]}-forge-{output}.mp4"

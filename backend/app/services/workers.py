@@ -15,10 +15,13 @@ import platform
 import shutil
 import subprocess
 import time
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 
 from redis import Redis
 from redis.exceptions import RedisError
+
+from app.processing.base import QualifiedInput
 
 KEY_PREFIX = "forge:worker:"
 RECORD_TTL_SECONDS = 45
@@ -38,6 +41,11 @@ class WorkerRecord:
     gpus: list[GpuInfo] = field(default_factory=list)
     started_at: float = field(default_factory=time.time)
     heartbeat_at: float = field(default_factory=time.time)
+    gameplay_inputs: list[QualifiedInput] = field(default_factory=list)
+
+
+def gameplay_inputs(workers: Iterable[WorkerRecord]) -> list[QualifiedInput]:
+    return sorted({source for worker in workers for source in worker.gameplay_inputs if "gameplay" in worker.engines})
 
 
 def detect_gpus() -> list[GpuInfo]:
@@ -84,6 +92,7 @@ def online_workers(redis: Redis) -> list[WorkerRecord]:
         try:
             data = json.loads(raw)
             data["gpus"] = [GpuInfo(**gpu) for gpu in data.get("gpus", [])]
+            data["gameplay_inputs"] = [QualifiedInput(**source) for source in data.get("gameplay_inputs", [])]
             records.append(WorkerRecord(**data))
         except (TypeError, ValueError):
             continue

@@ -2,6 +2,7 @@
 
 import { Check, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FrameLoader } from "@/components/ui/frame-loader";
 import { StatusPill } from "@/components/ui/status-pill";
 import { stageIndex, stagesFor } from "@/features/enhancement/stages";
 import { cn } from "@/lib/utils";
@@ -61,10 +62,10 @@ export function StageList({ job }: { job: EnhancementJob }) {
               aria-hidden
               className={cn(
                 "relative z-[1] flex size-[1.6875rem] shrink-0 items-center justify-center rounded-full border transition-colors duration-300",
-                state === "done" && "border-primary bg-primary text-white",
+                state === "done" && "border-primary bg-primary text-primary-foreground",
                 state === "active" && "border-primary bg-card text-primary",
-                state === "failed" && "border-red-500 bg-red-50 text-red-600",
-                state === "stopped" && "border-slate-400 bg-secondary text-slate-500",
+                state === "failed" && "border-red-500 bg-red-950/40 text-red-300",
+                state === "stopped" && "border-slate-400 bg-secondary text-muted-foreground",
                 state === "pending" && "border-border bg-card text-slate-300",
               )}
             >
@@ -79,7 +80,7 @@ export function StageList({ job }: { job: EnhancementJob }) {
                 <p
                   className={cn(
                     "text-sm font-medium",
-                    state === "pending" ? "font-normal text-slate-500" : state === "failed" ? "text-red-700" : "text-foreground",
+                    state === "pending" ? "font-normal text-muted-foreground" : state === "failed" ? "text-red-300" : "text-foreground",
                   )}
                 >
                   {stage.label}
@@ -163,10 +164,12 @@ export function ProcessingPanel({
   job,
   onCancel,
   canceling,
+  animatedFrames = false,
 }: {
   job: EnhancementJob;
   onCancel: () => void;
   canceling: boolean;
+  animatedFrames?: boolean;
 }) {
   const active = isActive(job);
   const stages = stagesFor(job);
@@ -189,17 +192,20 @@ export function ProcessingPanel({
   return (
     <section aria-label="Processing" className="surface overflow-hidden" data-testid="processing-panel">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-        <div>
-          <h2 className="text-sm font-semibold text-foreground">
-            {job.simulated ? "Demo processing" : "Processing"}
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground" data-testid="processing-summary">
-            {summary}
-          </p>
+        <div className="flex items-center gap-3">
+          {active && animatedFrames && <FrameLoader className="text-primary" />}
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">
+              {job.simulated ? "Demo processing" : "Processing"}
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground" data-testid="processing-summary">
+              {summary}
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {job.simulated && (
-            <StatusPill tone="lime" dot>
+            <StatusPill tone="accent" dot>
               Simulated progress
             </StatusPill>
           )}

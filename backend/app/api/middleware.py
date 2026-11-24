@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from http.cookies import SimpleCookie
 
 from starlette.datastructures import MutableHeaders
@@ -38,6 +39,8 @@ class ResponseMiddleware:
             await self.app(scope, receive, send)
             return
 
+        request_id = str(uuid.uuid4())
+        scope.setdefault("state", {})["request_id"] = request_id
         started = time.perf_counter()
         status_code = 500
 
@@ -47,6 +50,7 @@ class ResponseMiddleware:
                 status_code = message["status"]
                 headers = MutableHeaders(scope=message)
                 headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers["X-Request-ID"] = request_id
                 headers.setdefault("Referrer-Policy", "no-referrer")
                 token = (scope.get("state") or {}).get("new_session_token")
                 if token:
@@ -60,6 +64,7 @@ class ResponseMiddleware:
             logger.info(
                 "request",
                 extra={
+                    "request_id": request_id,
                     "method": scope.get("method"),
                     "path": scope.get("path"),
                     "status": status_code,

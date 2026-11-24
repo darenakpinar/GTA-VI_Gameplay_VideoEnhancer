@@ -53,3 +53,4 @@ __pycache__/
 /test-results/
 /playwright-report/
 /e2e/.fixtures/
+/public/browser-gpu/vendor/

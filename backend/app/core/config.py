@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -66,11 +66,17 @@ class Settings(BaseSettings):
     s3_prefix: str = ""
 
     # --- Upload limits (mirrored by src/lib/config/limits.ts) --------------
-    max_upload_bytes: int = 100 * 1024 * 1024
+    max_upload_bytes: int = 300 * 1024 * 1024
     max_duration_seconds: float = 30.0
     max_long_edge: int = 1280
     max_short_edge: int = 720
     allowed_video_codecs: str = "h264"
+
+    # Holder access stays closed until all four settings identify the intended deployment.
+    holder_chain_id: int | None = Field(default=None, gt=0)
+    holder_token_address: str | None = Field(default=None, pattern=r"^0x[0-9a-fA-F]{40}$")
+    holder_min_tokens: int | None = Field(default=None, gt=0)
+    holder_rpc_url: str | None = None
 
     # --- Processing --------------------------------------------------------
     ffmpeg_path: str = "ffmpeg"
@@ -90,6 +96,8 @@ class Settings(BaseSettings):
     worker_class: Literal["auto", "simple", "fork", "spawn"] = "auto"
     # "package.module:factory" returning an InferenceBackend. Unset: AI mode is unavailable.
     ai_backend: str | None = None
+    # Set on NVIDIA workers with forge-interpolate and qualified model packages installed.
+    gameplay_worker_path: str | None = None
 
     # --- Abuse and resource limits -----------------------------------------
     max_active_jobs_per_owner: int = 2

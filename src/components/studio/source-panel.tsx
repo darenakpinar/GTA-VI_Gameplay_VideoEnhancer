@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { AlertCircle, AlertTriangle, FileVideo, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FrameLoader } from "@/components/ui/frame-loader";
 import type { Inspection } from "@/features/upload/use-video-file";
 import type { ValidationIssue } from "@/features/upload/validation";
 import { formatBytes } from "@/lib/format";
@@ -23,7 +24,7 @@ export function ValidationMessages({ issues }: { issues: readonly ValidationIssu
             data-code={issue.code}
             className={cn(
               "flex gap-3 rounded-xl border px-4 py-3 text-sm",
-              error ? "border-red-200 bg-red-50 text-red-900" : "border-amber-200 bg-amber-50 text-amber-900",
+              error ? "border-red-400/30 bg-red-950/40 text-red-200" : "border-amber-400/35 bg-amber-950/45 text-amber-200",
             )}
           >
             <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", error ? "text-red-600" : "text-amber-600")} />
@@ -69,6 +70,7 @@ export function SourcePanel({
   locked,
   onSelect,
   onRemove,
+  gameplay = false,
 }: {
   file: File | null;
   inspection: Inspection | null;
@@ -76,11 +78,12 @@ export function SourcePanel({
   locked: boolean;
   onSelect: (file: File) => void;
   onRemove: () => void;
+  gameplay?: boolean;
 }) {
   if (!file || !inspection) {
     return (
       <section aria-label="Source video" className="surface p-3">
-        <UploadDropzone onSelect={onSelect} />
+        <UploadDropzone onSelect={onSelect} gameplay={gameplay} />
       </section>
     );
   }
@@ -117,8 +120,8 @@ export function SourcePanel({
       </header>
 
       {inspection.status === "inspecting" && (
-        <div role="status" className="flex aspect-video items-center justify-center gap-3 bg-slate-100 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin" />
+        <div role="status" className={cn("flex aspect-video items-center justify-center gap-3 text-sm text-muted-foreground", gameplay ? "bg-background" : "bg-secondary")}>
+          {gameplay ? <FrameLoader className="text-primary" /> : <Loader2 aria-hidden className="size-4 animate-spin" />}
           Reading video metadata…
         </div>
       )}

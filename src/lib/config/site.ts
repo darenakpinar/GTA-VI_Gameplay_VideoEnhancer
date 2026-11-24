@@ -12,9 +12,16 @@ export interface NavItem {
   href: string;
 }
 
+export const GAMEPLAY_LINKS = {
+  product: "/studio",
+  technology: "/studio#gameplay-showcase",
+  workspace: "/studio#gameplay-workspace",
+} as const;
+
 export const NAV_ITEMS: readonly NavItem[] = [
-  { label: "Product", href: "/#product" },
-  { label: "Technology", href: "/#technology" },
+  { label: "Product", href: GAMEPLAY_LINKS.product },
+  { label: "Technology", href: GAMEPLAY_LINKS.technology },
+  { label: "Model Lab", href: "/model-lab" },
   { label: "Pricing", href: "/pricing" },
   { label: "Ecosystem", href: "/ecosystem" },
   { label: "Dashboard", href: "/dashboard" },
@@ -25,3 +32,14 @@ export const NAV_ITEMS: readonly NavItem[] = [
  * local demo service and nothing leaves the browser.
  */
 export const API_BASE_URL: string | null = process.env.NEXT_PUBLIC_FORGE_API_URL?.trim() || null;
+
+/** Use the page's loopback host in development so the guest cookie stays same-site. */
+export function browserApiUrl(): string | null {
+  if (!API_BASE_URL || typeof window === "undefined") return API_BASE_URL;
+  const url = new URL(API_BASE_URL, window.location.origin);
+  const loopback = ["localhost", "127.0.0.1"];
+  if (loopback.includes(url.hostname) && loopback.includes(window.location.hostname)) {
+    url.hostname = window.location.hostname;
+  }
+  return url.href.replace(/\/+$/, "");
+}

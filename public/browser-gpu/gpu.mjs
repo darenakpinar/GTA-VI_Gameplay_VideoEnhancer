@@ -1,0 +1,767 @@
+import * as ort from "./vendor/ort.webgpu.min.mjs";
+import { filterParams, NO_FILTERS } from "./tune.mjs";
+
+ort.env.wasm.numThreads = 1;
+ort.env.wasm.wasmPaths = new URL("./vendor/", import.meta.url).href;
+
+export async function getAdapter() {
+  const adapter = await navigator.gpu?.requestAdapter({
+    powerPreference: "high-performance",
+  });
+  if (!adapter || adapter.info?.isFallbackAdapter)
+    throw Error(
+      "A hardware WebGPU adapter is required. Enable graphics acceleration in desktop Chrome or Edge.",
+    );
+  return adapter;
+}
+
+const CACHE = "forge-rife-fp32-v1";
+
+// Drop packages a newer manifest no longer lists, so old 22 MB models do not pile up.
+async function pruneModels(cache, manifest) {
+  const current = new Set(
+    Object.values(manifest).map(({ sha256 }) => `${sha256}.onnx.gz`),
+  );
+  for (const name of await caches.keys())
+    if (name.startsWith("forge-rife-") && name !== CACHE)
+      await caches.delete(name);
+  for (const request of await cache.keys())
+    if (!current.has(new URL(request.url).pathname.split("/").pop()))
+      await cache.delete(request);
+}
+
+export async function loadModel(height, signal) {
+  const manifest = await (
+    await fetch("./models/manifest.json", { signal, cache: "no-cache" })
+  ).json();
+  const { sha256, calibration } = manifest[height];
+  if (!/^[a-f0-9]{64}$/.test(sha256))
+    throw Error("Invalid RIFE package digest.");
+  const url = new URL(`./models/${sha256}.onnx.gz`, import.meta.url).href;
+  const cache = await caches.open(CACHE).catch(() => null);
+  if (cache) await pruneModels(cache, manifest).catch(() => {});
+  const cached = await cache?.match(url);
+  const response = cached ?? (await fetch(url, { signal }));
+  if (!response.ok) throw Error("RIFE download failed. Retry the download.");
+  const packed = cached || !cache ? null : response.clone();
+  const bytes = await new Response(
+    response.body.pipeThrough(new DecompressionStream("gzip")),
+  ).arrayBuffer();
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  if (
+    Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("") !== sha256
+  ) {
+    await cache?.delete(url);
+    throw Error("RIFE checksum mismatch. Refresh Studio and retry.");
+  }
+  signal.throwIfAborted();
+  if (packed) await cache.put(url, packed).catch(() => {});
+  return { bytes, sha256, calibration };
+}
+
+// ORT 1.31.1 tags fromGpuBuffer tensors with device 0, so a caller-supplied GPUDevice
+// (device 1) cannot bind them. Ask ORT for the same adapter instead, then confirm it.
+const SAME_ADAPTER = ["vendor", "architecture", "device", "description"];
+function sameAdapter(adapter, device) {
+  const want = adapter.info ?? {},
+    got = device.adapterInfo ?? {};
+  return SAME_ADAPTER.every((key) => (want[key] ?? "") === (got[key] ?? ""));
+}
+
+// Cut test on 64×36 luma block means. A cell is unmatched when its 3×3 patch has no
+// match within ±6 cells (±120 px at 720p, ±180 px at 1080p). A cut leaves many cells
+// unmatched; a pan leaves only newly revealed content. The threshold rises with the
+// recent level so sustained fast motion is not read as a cut. Calibrated on same-scene
+// camera cuts (0.14 unmatched) against 48 and 96 px/frame pans (≤0.075).
+const TW = 64,
+  TH = 36,
+  RADIUS = 6,
+  MAX_PAIRS = 1802;
+export const CUT = { cell: 0.04, base: 0.1, gain: 0.5, smoothing: 0.2 };
+
+// Colour handling mirrors the NVIDIA worker (interpolation/render.cpp): read the decoded
+// YUV planes, convert with the source matrix and range, average chroma 2×2 on the way
+// back, and resize each plane. Browser colour management (texture_external, canvas
+// VideoFrames) re-encoded BT.709 as sRGB on macOS and brightened mid-tones.
+function colour(space) {
+  const sd = space?.matrix === "smpte170m" || space?.matrix === "bt470bg";
+  return {
+    kr: sd ? 0.299 : 0.2126,
+    kb: sd ? 0.114 : 0.0722,
+    full: space?.fullRange === true,
+    // Keep the source's description; untagged HD capture is BT.709 limited range.
+    tags: {
+      primaries: space?.primaries ?? "bt709",
+      transfer: space?.transfer ?? "bt709",
+      matrix: space?.matrix ?? "bt709",
+      fullRange: space?.fullRange === true,
+    },
+  };
+}
+
+// Copy a decoded frame's planes as they are (no browser colour conversion) into `host`,
+// tightly packed as luma then chroma. Returns true for NV12 (interleaved chroma).
+export async function copyPlanes(frame, host, width, height) {
+  const nv12 = frame.format === "NV12";
+  if (!nv12 && frame.format !== "I420")
+    throw Error(
+      `Unsupported decoded frame format ${frame.format}. Use 8-bit 4:2:0 H.264.`,
+    );
+  if (frame.visibleRect.width !== width || frame.visibleRect.height !== height)
+    throw Error("Decoded frame size changed during the clip.");
+  const count = width * height;
+  await frame.copyTo(host, {
+    layout: nv12
+      ? [
+          { offset: 0, stride: width },
+          { offset: count, stride: width },
+        ]
+      : [
+          { offset: 0, stride: width },
+          { offset: count, stride: width / 2 },
+          { offset: count + count / 4, stride: width / 2 },
+        ],
+  });
+  return nv12;
+}
+
+// Uniform layout shared by the filter shaders; see filterParams() in tune.mjs.
+const FILTER_KEYS = ["alpha", "beta", "tc", "spatial", "chroma", "blend", "motion",
+  "sharpen", "detail", "margin", "antialias"];
+const FILTERS = `struct Filters { ${FILTER_KEYS.map((k) => `${k}:f32`).join(", ")}, pad:f32 }`;
+
+export async function createRenderer(
+  bytes,
+  width,
+  height,
+  targetHeight,
+  adapter,
+  space,
+) {
+  // Graph optimisation stays disabled: ORT's optimised graph and NHWC layout moved
+  // midpoint pixels past the parity tolerance on Metal. Keep the validated graph and
+  // NCHW layout.
+  const session = await ort.InferenceSession.create(bytes, {
+    executionProviders: [
+      {
+        name: "webgpu",
+        preferredLayout: "NCHW",
+        enableMatmulFp32Accumulation: true,
+      },
+    ],
+    graphOptimizationLevel: "disabled",
+    preferredOutputLocation: "gpu-buffer",
+    extra: {
+      session: { disable_cpu_ep_fallback: "1" },
+      // Same preference the probe used (getAdapter), read by the native WebGPU EP.
+      "ep.webgpuexecutionprovider.powerPreference": "high-performance",
+    },
+  });
+  const device = await ort.env.webgpu.device;
+  if (!sameAdapter(adapter, device)) {
+    await session.release();
+    throw Error(
+      "The GPU runtime selected a different graphics adapter than the device check. Choose cloud rendering.",
+    );
+  }
+  const { kr, kb, full, tags } = colour(space);
+  const lo = full ? 0 : 16,
+    yr = full ? 255 : 219,
+    cr = full ? 255 : 224;
+  const count = width * height;
+  const cw = width / 2,
+    ch = height / 2,
+    chroma = cw * ch;
+  const targetWidth = (targetHeight * 16) / 9;
+  const tw2 = targetWidth / 2,
+    th2 = targetHeight / 2;
+  const frameBytes = count + 2 * chroma;
+  const outBytes = targetWidth * targetHeight * 1.5;
+  const cells = TW * TH;
+  const blockW = width / TW,
+    blockH = height / TH;
+  const margin = RADIUS,
+    interior = (TW - 2 * margin) * (TH - 4);
+  const storage =
+    GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+  const buffer = (size) => device.createBuffer({ size, usage: storage });
+  // RGB tensors: source slots 0/1 and the midpoint (2).
+  const buffers = Array.from({ length: 3 }, () => buffer(count * 12));
+  const tensors = buffers.map((b) =>
+    ort.Tensor.fromGpuBuffer(b, {
+      dataType: "float32",
+      dims: [1, 3, height, width],
+    }),
+  );
+  // YUV planes as floats on the 0–255 code scale: source slots 0/1 and the midpoint (2).
+  const planes = Array.from({ length: 3 }, () => buffer(frameBytes * 4));
+  // Unfiltered planes of the newest frame and a scratch copy for the two deblocking passes.
+  const raw = buffer(frameBytes * 4);
+  const scratch = buffer(frameBytes * 4);
+  // Resized luma before the finishing filters.
+  const luma = buffer(targetWidth * targetHeight * 4);
+  const params = device.createBuffer({
+    size: 48,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  // Sharpening works at the source's pixel scale, measured in export pixels.
+  const spacing = Math.max(1, Math.round(targetHeight / height));
+  const upload = buffer(frameBytes);
+  const packed = buffer(outBytes);
+  const thumbs = buffer(cells * 8);
+  const state = buffer(16);
+  const log = buffer(MAX_PAIRS * 8);
+  const thumb = (slot) => ({
+    buffer: thumbs,
+    offset: slot * cells * 4,
+    size: cells * 4,
+  });
+  const compute = (code) =>
+    device.createComputePipelineAsync({
+      layout: "auto",
+      compute: { entryPoint: "main", module: device.createShaderModule({ code }) },
+    });
+  const STATE = `struct State { unmatched: atomic<u32>, pair: u32, baseline: f32, cut: u32 }`;
+  const CUBIC = `fn cubic(v:f32)->f32 {
+      let t=abs(v);
+      if(t<1){return (1.5*t-2.5)*t*t+1;}
+      if(t<2){return ((-0.5*t+2.5)*t-4)*t+2;}
+      return 0;
+    }`;
+  const readers = (yuv, src) => `
+    fn ${src}Y(x:i32,y:i32)->f32 {return ${yuv}[u32(clamp(y,0,${height - 1})*${width}+clamp(x,0,${width - 1}))];}
+    fn ${src}U(x:i32,y:i32)->f32 {return ${yuv}[${count}u+u32(clamp(y,0,${ch - 1})*${cw}+clamp(x,0,${cw - 1}))];}
+    fn ${src}V(x:i32,y:i32)->f32 {return ${yuv}[${count + chroma}u+u32(clamp(y,0,${ch - 1})*${cw}+clamp(x,0,${cw - 1}))];}`;
+
+  // One 8×8 thread per luma pixel; chroma planes are handled by the threads that fall
+  // inside them.
+  const perPlane = (body) => `
+    @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
+      if(p.x>=${width}u || p.y>=${height}u){return;}
+      let x=i32(p.x); let y=i32(p.y);
+      dst[p.y*${width}u+p.x]=${body("0u", width, height, "f.spatial")};
+      if(p.x>=${cw}u || p.y>=${ch}u){return;}
+      dst[${count}u+p.y*${cw}u+p.x]=${body(`${count}u`, cw, ch, "f.chroma")};
+      dst[${count + chroma}u+p.y*${cw}u+p.x]=${body(`${count + chroma}u`, cw, ch, "f.chroma")};
+    }`;
+  // H.264-style deblocking across the 4-pixel grid, one direction per pass. A step is
+  // treated as a block edge only when it is small and both sides are smooth.
+  const deblock = (vertical) => `
+    ${FILTERS}
+    @group(0) @binding(0) var<storage,read> src:array<f32>;
+    @group(0) @binding(1) var<storage,read_write> dst:array<f32>;
+    @group(0) @binding(2) var<uniform> f:Filters;
+    fn edge(base:u32,w:i32,h:i32,x:i32,y:i32)->f32 {
+      let i=${vertical ? "y" : "x"}; let n=${vertical ? "h" : "w"};
+      let k=i&3;
+      var b=i-k; if(k>=2){b+=4;}
+      ${
+        vertical
+          ? "let at=base+u32(x); let c=src[at+u32(y*w)]; let stride=w;"
+          : "let at=base+u32(y*w); let c=src[at+u32(x)]; let stride=1;"
+      }
+      if(b<2 || b>=n-1){return c;}
+      let p1=src[at+u32((b-2)*stride)]; let p0=src[at+u32((b-1)*stride)];
+      let q0=src[at+u32(b*stride)]; let q1=src[at+u32((b+1)*stride)];
+      if(abs(p0-q0)>=f.alpha || abs(p1-p0)>=f.beta || abs(q1-q0)>=f.beta){return c;}
+      let d=clamp(((q0-p0)*4.0+(p1-q1))/8.0,-f.tc,f.tc);
+      switch k { case 3:{return p0+d;} case 2:{return p1+0.5*d;} case 0:{return q0-d;} default:{return q1-0.5*d;} }
+    }
+    ${perPlane((base, w, h) => `edge(${base},${w},${h},x,y)`)}`;
+  const [unpackNV12, unpackI420, toRgb, toYuv, shrink, match, decide, emit,
+    deblockH, deblockV, denoise, finish] =
+    await Promise.all([
+      // Decoded bytes → float planes. NV12 interleaves U and V after the luma plane.
+      ...[true, false].map((nv12) =>
+        compute(`
+    @group(0) @binding(0) var<storage,read> bytes:array<u32>;
+    @group(0) @binding(1) var<storage,read_write> yuv:array<f32>;
+    fn byte(i:u32)->f32 {return f32((bytes[i>>2u]>>((i&3u)*8u))&255u);}
+    @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
+      if(p.x>=${width}u || p.y>=${height}u){return;}
+      yuv[p.y*${width}u+p.x]=byte(p.y*${width}u+p.x);
+      if(p.x>=${cw}u || p.y>=${ch}u){return;}
+      let c=p.y*${cw}u+p.x;
+      ${
+        nv12
+          ? `yuv[${count}u+c]=byte(${count}u+2u*c); yuv[${count + chroma}u+c]=byte(${count}u+2u*c+1u);`
+          : `yuv[${count}u+c]=byte(${count}u+c); yuv[${count + chroma}u+c]=byte(${count + chroma}u+c);`
+      }
+    }`),
+      ),
+      // Planes → RGB in [0,1] for the model, with bilinear chroma upsampling.
+      compute(`
+    @group(0) @binding(0) var<storage,read> yuv:array<f32>;
+    @group(0) @binding(1) var<storage,read_write> rgb:array<f32>;
+    ${readers("yuv", "s")}
+    fn up(v:f32,size:i32)->vec3f {
+      let s=max(0.0,v*0.5-0.25); let i=i32(floor(s));
+      return vec3f(f32(i), f32(min(i+1,size-1)), s-floor(s));
+    }
+    @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
+      if(p.x>=${width}u || p.y>=${height}u){return;}
+      let x=i32(p.x); let y=i32(p.y);
+      let bx=up(f32(x),${cw}); let by=up(f32(y),${ch});
+      let x0=i32(bx.x); let x1=i32(bx.y); let y0=i32(by.x); let y1=i32(by.y);
+      let u=mix(mix(sU(x0,y0),sU(x1,y0),bx.z),mix(sU(x0,y1),sU(x1,y1),bx.z),by.z);
+      let v=mix(mix(sV(x0,y0),sV(x1,y0),bx.z),mix(sV(x0,y1),sV(x1,y1),bx.z),by.z);
+      let l=(sY(x,y)-${lo}.0)/${yr}.0; let pb=(u-128.0)/${cr}.0; let pr=(v-128.0)/${cr}.0;
+      let r=l+${2 * (1 - kr)}*pr; let b=l+${2 * (1 - kb)}*pb;
+      let g=(l-${kr}*r-${kb}*b)/${1 - kr - kb};
+      let i=p.y*${width}u+p.x;
+      rgb[i]=clamp(r,0.0,1.0); rgb[i+${count}u]=clamp(g,0.0,1.0); rgb[i+${2 * count}u]=clamp(b,0.0,1.0);
+    }`),
+      // Midpoint RGB → planes, averaging chroma over each 2×2 block.
+      compute(`
+    @group(0) @binding(0) var<storage,read> rgb:array<f32>;
+    @group(0) @binding(1) var<storage,read_write> yuv:array<f32>;
+    @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
+      if(p.x>=${cw}u || p.y>=${ch}u){return;}
+      var u=0.0; var v=0.0;
+      for(var dy=0u;dy<2u;dy++){for(var dx=0u;dx<2u;dx++){
+        let i=(2u*p.y+dy)*${width}u+2u*p.x+dx;
+        let r=rgb[i]; let g=rgb[i+${count}u]; let b=rgb[i+${2 * count}u];
+        let l=${kr}*r+${1 - kr - kb}*g+${kb}*b;
+        yuv[i]=l*${yr}.0+${lo}.0;
+        u+=(b-l)/${2 * (1 - kb)}; v+=(r-l)/${2 * (1 - kr)};
+      }}
+      let c=p.y*${cw}u+p.x;
+      yuv[${count}u+c]=u*0.25*${cr}.0+128.0; yuv[${count + chroma}u+c]=v*0.25*${cr}.0+128.0;
+    }`),
+      // Luma block means for the cut test, normalised like the decoded range.
+      compute(`
+    @group(0) @binding(0) var<storage,read> yuv:array<f32>;
+    @group(0) @binding(1) var<storage,read_write> luma:array<f32>;
+    @compute @workgroup_size(8,4) fn main(@builtin(global_invocation_id) p:vec3u) {
+      if(p.x>=${TW}u || p.y>=${TH}u){return;}
+      var sum=0.0;
+      for(var y=0u;y<${blockH}u;y++){for(var x=0u;x<${blockW}u;x++){
+        sum+=yuv[(p.y*${blockH}u+y)*${width}u+p.x*${blockW}u+x];
+      }}
+      luma[p.y*${TW}u+p.x]=clamp((sum/${blockW * blockH}.0-${lo}.0)/${yr}.0,0.0,1.0);
+    }`),
+      compute(`
+    ${STATE}
+    @group(0) @binding(0) var<storage,read> prev:array<f32>;
+    @group(0) @binding(1) var<storage,read> next:array<f32>;
+    @group(0) @binding(2) var<storage,read_write> state:State;
+    fn at(x:i32,y:i32)->u32 {return u32(clamp(y,0,${TH - 1})*${TW}+clamp(x,0,${TW - 1}));}
+    @compute @workgroup_size(8,4) fn main(@builtin(global_invocation_id) p:vec3u) {
+      let x=i32(p.x); let y=i32(p.y);
+      if(x<${margin} || x>=${TW - margin} || y<2 || y>=${TH - 2}){return;}
+      var best=1e9;
+      for(var dy=-${RADIUS};dy<=${RADIUS};dy++){for(var dx=-${RADIUS};dx<=${RADIUS};dx++){
+        var sad=0.0;
+        for(var qy=-1;qy<=1;qy++){for(var qx=-1;qx<=1;qx++){
+          sad+=abs(next[at(x+qx,y+qy)]-prev[at(x+dx+qx,y+dy+qy)]);
+        }}
+        best=min(best,sad);
+      }}
+      if(best/9.0>${CUT.cell}){atomicAdd(&state.unmatched,1u);}
+    }`),
+      compute(`
+    ${STATE}
+    @group(0) @binding(0) var<storage,read_write> state:State;
+    @group(0) @binding(1) var<storage,read_write> history:array<f32>;
+    @compute @workgroup_size(1) fn main() {
+      let f=f32(atomicLoad(&state.unmatched))/${interior}.0;
+      let cut=f>${CUT.base}+${CUT.gain}*state.baseline;
+      if(!cut){state.baseline+=${CUT.smoothing}*(f-state.baseline);}
+      state.cut=select(0u,1u,cut);
+      if(state.pair<${MAX_PAIRS}u){history[2u*state.pair]=f; history[2u*state.pair+1u]=select(0.0,1.0,cut);}
+      state.pair+=1u;
+      atomicStore(&state.unmatched,0u);
+    }`),
+      // Planes → packed I420 bytes at the export size. The midpoint falls back to the
+      // outgoing frame when the GPU marked a cut, so the CPU never waits on the decision.
+      compute(`
+    struct Flags { unmatched:u32, pair:u32, baseline:f32, cut:u32 }
+    @group(0) @binding(0) var<storage,read> primary:array<f32>;
+    @group(0) @binding(1) var<storage,read> held:array<f32>;
+    @group(0) @binding(2) var<storage,read> flags:Flags;
+    @group(0) @binding(3) var<storage,read_write> out:array<u32>;
+    @group(0) @binding(4) var<storage,read_write> luma:array<f32>;
+    ${readers("primary", "m")}
+    ${readers("held", "h")}
+    ${CUBIC}
+    fn Y(x:i32,y:i32)->f32 {if(flags.cut==1u){return hY(x,y);} return mY(x,y);}
+    fn U(x:i32,y:i32)->f32 {if(flags.cut==1u){return hU(x,y);} return mU(x,y);}
+    fn V(x:i32,y:i32)->f32 {if(flags.cut==1u){return hV(x,y);} return mV(x,y);}
+    fn resizeY(x:u32,y:u32)->f32 {
+      ${
+        targetHeight === height
+          ? "return Y(i32(x),i32(y));"
+          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${height}.0/${targetHeight}.0-0.5;
+      let base=floor(uv); let f=uv-base; var s=0.0;
+      for(var j=-1;j<=2;j++){for(var i=-1;i<=2;i++){
+        s+=Y(i32(base.x)+i,i32(base.y)+j)*cubic(f.x-f32(i))*cubic(f.y-f32(j));
+      }} return s;`
+      }
+    }
+    fn resizeUV(x:u32,y:u32)->vec2f {
+      ${
+        targetHeight === height
+          ? "return vec2f(U(i32(x),i32(y)),V(i32(x),i32(y)));"
+          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${height}.0/${targetHeight}.0-0.5;
+      let base=floor(uv); let f=uv-base; var s=vec2f(0);
+      for(var j=-1;j<=2;j++){for(var i=-1;i<=2;i++){
+        let w=cubic(f.x-f32(i))*cubic(f.y-f32(j)); let px=i32(base.x)+i; let py=i32(base.y)+j;
+        s+=vec2f(U(px,py),V(px,py))*w;
+      }} return s;`
+      }
+    }
+    fn pack(v:vec4f)->u32 {
+      let b=vec4u(clamp(round(v),vec4f(0),vec4f(255)));
+      return b.x|(b.y<<8u)|(b.z<<16u)|(b.w<<24u);
+    }
+    @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
+      if(p.y<${targetHeight}u && p.x<${targetWidth / 4}u){
+        let x=4u*p.x; let i=p.y*${targetWidth}u+x;
+        luma[i]=resizeY(x,p.y); luma[i+1u]=resizeY(x+1u,p.y); luma[i+2u]=resizeY(x+2u,p.y); luma[i+3u]=resizeY(x+3u,p.y);
+      }
+      if(p.y<${th2}u && p.x<${tw2 / 4}u){
+        let x=4u*p.x;
+        let a=resizeUV(x,p.y); let b=resizeUV(x+1u,p.y); let c=resizeUV(x+2u,p.y); let d=resizeUV(x+3u,p.y);
+        let i=(p.y*${tw2}u+x)/4u;
+        out[${(targetWidth * targetHeight) / 4}u+i]=pack(vec4f(a.x,b.x,c.x,d.x));
+        out[${(targetWidth * targetHeight + tw2 * th2) / 4}u+i]=pack(vec4f(a.y,b.y,c.y,d.y));
+      }
+    }`),
+      compute(deblock(false)),
+      compute(deblock(true)),
+      // Edge-preserving 3×3 smoothing, then a blend with the previous cleaned frame that
+      // fades out where the pixel changed (motion). No blend on the first frame or a cut.
+      compute(`
+    ${FILTERS}
+    struct Flags { unmatched:u32, pair:u32, baseline:f32, cut:u32 }
+    @group(0) @binding(0) var<storage,read> src:array<f32>;
+    @group(0) @binding(1) var<storage,read> prior:array<f32>;
+    @group(0) @binding(2) var<storage,read> flags:Flags;
+    @group(0) @binding(3) var<storage,read_write> dst:array<f32>;
+    @group(0) @binding(4) var<uniform> f:Filters;
+    fn clean(base:u32,w:i32,h:i32,x:i32,y:i32,sigma:f32)->f32 {
+      let at=base+u32(y*w+x);
+      let c=src[at];
+      var v=c;
+      if(sigma>0.0){
+        var sum=0.0; var weight=0.0;
+        for(var dy=-1;dy<=1;dy++){for(var dx=-1;dx<=1;dx++){
+          let s=src[base+u32(clamp(y+dy,0,h-1)*w+clamp(x+dx,0,w-1))];
+          let d=s-c;
+          let k=exp(-d*d/(2.0*sigma*sigma))/f32(1+abs(dx)+abs(dy));
+          sum+=s*k; weight+=k;
+        }}
+        v=sum/weight;
+      }
+      if(f.blend>0.0 && flags.pair>0u && flags.cut==0u){
+        let q=prior[at]; let d=v-q;
+        v=mix(v,q,f.blend*exp(-d*d/(2.0*f.motion*f.motion)));
+      }
+      return v;
+    }
+    ${perPlane((base, w, h, sigma) => `clean(${base},${w},${h},x,y,${sigma})`)}`),
+      // Finishing filters on resized luma, then pack. Spacing ${spacing} keeps the kernels at
+      // the source's pixel scale. All strengths at zero is an exact copy.
+      compute(`
+    ${FILTERS}
+    @group(0) @binding(0) var<storage,read> luma:array<f32>;
+    @group(0) @binding(1) var<storage,read_write> out:array<u32>;
+    @group(0) @binding(2) var<uniform> f:Filters;
+    fn L(x:i32,y:i32)->f32 {return luma[u32(clamp(y,0,${targetHeight - 1})*${targetWidth}+clamp(x,0,${targetWidth - 1}))];}
+    fn B(p:vec2f)->f32 {
+      let b=floor(p); let t=p-b; let x=i32(b.x); let y=i32(b.y);
+      return mix(mix(L(x,y),L(x+1,y),t.x),mix(L(x,y+1),L(x+1,y+1),t.x),t.y);
+    }
+    fn finish(x:i32,y:i32)->f32 {
+      let c=L(x,y); let s=${spacing};
+      var blur=0.0; var lo=c; var hi=c;
+      for(var dy=-1;dy<=1;dy++){for(var dx=-1;dx<=1;dx++){
+        let v=L(x+dx*s,y+dy*s);
+        blur+=v*f32((2-abs(dx))*(2-abs(dy))); lo=min(lo,v); hi=max(hi,v);
+      }}
+      blur/=16.0;
+      var v=c;
+      if(f.antialias>0.0){
+        let g=vec2f(L(x+s,y)-L(x-s,y),L(x,y+s)-L(x,y-s));
+        let m=length(g);
+        if(m>1.0){
+          let t=vec2f(-g.y,g.x)/m*f32(s); let p=vec2f(f32(x),f32(y));
+          v=mix(c,0.5*(B(p+t)+B(p-t)),f.antialias*smoothstep(8.0,40.0,m));
+        }
+      }
+      if(f.detail>0.0){
+        var ring=0.0;
+        for(var k=0;k<12;k++){
+          let a=f32(k)*0.5235988;
+          ring+=B(vec2f(f32(x),f32(y))+vec2f(cos(a),sin(a))*${4 * spacing}.0);
+        }
+        v+=f.detail*(c-ring/12.0);
+      }
+      if(f.sharpen>0.0){
+        let h=c-blur;
+        v+=f.sharpen*sign(h)*max(abs(h)-0.5,0.0);
+      }
+      return clamp(v,lo-f.margin,hi+f.margin);
+    }
+    fn pack(v:vec4f)->u32 {
+      let b=vec4u(clamp(round(v),vec4f(0),vec4f(255)));
+      return b.x|(b.y<<8u)|(b.z<<16u)|(b.w<<24u);
+    }
+    @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
+      if(p.y>=${targetHeight}u || p.x>=${targetWidth / 4}u){return;}
+      let x=i32(4u*p.x); let y=i32(p.y);
+      out[(p.y*${targetWidth}u+4u*p.x)/4u]=pack(vec4f(finish(x,y),finish(x+1,y),finish(x+2,y),finish(x+3,y)));
+    }`),
+    ]);
+  const bind = (pipeline, resources) =>
+    device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: resources.map((resource, binding) => ({ binding, resource })),
+    });
+  const whole = (b) => ({ buffer: b });
+  const flags = whole(state);
+  const uniforms = whole(params);
+  const unpackGroups = [unpackNV12, unpackI420].map((pipeline) =>
+    bind(pipeline, [whole(upload), whole(raw)]),
+  );
+  const deblockGroups = [
+    bind(deblockH, [whole(raw), whole(scratch), uniforms]),
+    bind(deblockV, [whole(scratch), whole(raw), uniforms]),
+  ];
+  const denoiseGroups = [0, 1].map((slot) =>
+    bind(denoise, [whole(raw), whole(planes[1 - slot]), flags, whole(planes[slot]), uniforms]),
+  );
+  const finishGroup = bind(finish, [whole(luma), whole(packed), uniforms]);
+  const rgbGroups = [0, 1].map((slot) =>
+    bind(toRgb, [whole(planes[slot]), whole(buffers[slot])]),
+  );
+  const yuvGroup = bind(toYuv, [whole(buffers[2]), whole(planes[2])]);
+  const shrinkGroups = [0, 1].map((slot) => bind(shrink, [whole(raw), thumb(slot)]));
+  const matchGroups = [0, 1].map((left) =>
+    bind(match, [thumb(left), thumb(1 - left), flags]),
+  );
+  const decideGroup = bind(decide, [flags, whole(log)]);
+  // emitGroups[slot][outgoing]: a source slot ignores the fallback (it is itself).
+  const emitGroups = [0, 1, 2].map((slot) =>
+    [0, 1].map((out) =>
+      bind(emit, [
+        whole(planes[slot]),
+        whole(planes[slot === 2 ? out : slot]),
+        flags,
+        whole(packed),
+        whole(luma),
+      ]),
+    ),
+  );
+  function dispatch(encoder, pipeline, group, x, y) {
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(x, y);
+    pass.end();
+  }
+  // Readback ring for encoded frames: mapping runs ahead while earlier frames encode.
+  const ring = Array.from({ length: 4 }, () =>
+    device.createBuffer({
+      size: outBytes,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    }),
+  );
+  const inFlight = [];
+  let next = 0;
+  let host = null;
+  async function read(source, size) {
+    const copy = device.createBuffer({
+      size,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    try {
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(source, 0, copy, 0, size);
+      device.queue.submit([encoder.finish()]);
+      await copy.mapAsync(GPUMapMode.READ);
+      return new Float32Array(copy.getMappedRange().slice(0));
+    } finally {
+      copy.destroy();
+    }
+  }
+  async function take() {
+    const { target, mapped, timestamp, duration } = inFlight.shift();
+    await mapped;
+    try {
+      return new VideoFrame(target.getMappedRange(), {
+        format: "I420",
+        codedWidth: targetWidth,
+        codedHeight: targetHeight,
+        timestamp,
+        duration,
+        colorSpace: tags,
+      });
+    } finally {
+      target.unmap();
+    }
+  }
+  let filters = NO_FILTERS,
+    deblocking = false;
+  function configure(strengths) {
+    const values = filterParams(strengths);
+    device.queue.writeBuffer(
+      params,
+      0,
+      new Float32Array([...FILTER_KEYS.map((k) => values[k]), 0]),
+    );
+    filters = strengths;
+    deblocking = values.alpha > 0;
+  }
+  configure(NO_FILTERS);
+  return {
+    device,
+    tags,
+    configure,
+    get filters() {
+      return filters;
+    },
+    async validate(reference) {
+      const generate = await compute(`
+          @group(0) @binding(0) var<storage,read_write> left:array<f32>;
+          @group(0) @binding(1) var<storage,read_write> right:array<f32>;
+          fn pattern(x:u32,y:u32)->vec3f {return vec3f(f32((x/9u+y/13u)%2u), f32((x+y)%67u)/66.0, f32(x%31u)/30.0);}
+          @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u){
+            if(p.x>=${width}u || p.y>=${height}u){return;}
+            let a=pattern(p.x,p.y); let b=pattern(p.x+5u,p.y);
+            for(var c=0u;c<3u;c++){let i=p.y*${width}u+p.x+c*${count}u;left[i]=a[c];right[i]=b[c];}
+          }`);
+      const init = device.createCommandEncoder();
+      dispatch(
+        init,
+        generate,
+        bind(generate, [whole(buffers[0]), whole(buffers[1])]),
+        Math.ceil(width / 8),
+        Math.ceil(height / 8),
+      );
+      device.queue.submit([init.finish()]);
+      await this.infer(0);
+      const result = device.createBuffer({
+        size: 64 * 3 * 4,
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+      });
+      try {
+        const copy = device.createCommandEncoder();
+        for (let i = 0; i < 64; i++) {
+          const xy =
+            ((i * 73 + 19) % height) * width + ((i * 137 + 31) % width);
+          for (let c = 0; c < 3; c++)
+            copy.copyBufferToBuffer(
+              buffers[2],
+              (xy + c * count) * 4,
+              result,
+              (3 * i + c) * 4,
+              4,
+            );
+        }
+        device.queue.submit([copy.finish()]);
+        await result.mapAsync(GPUMapMode.READ);
+        const measured = new Float32Array(result.getMappedRange());
+        const error =
+          reference
+            .flat()
+            .reduce((sum, v, i) => sum + Math.abs(v / 255 - measured[i]), 0) /
+          measured.length;
+        if (!(error < 0.004))
+          throw Error(
+            `GPU midpoint error ${error.toFixed(5)} exceeds the reference tolerance. Choose cloud rendering.`,
+          );
+        return error;
+      } finally {
+        result.destroy();
+      }
+    },
+    async infer(left) {
+      await session.run(
+        { left: tensors[left], right: tensors[1 - left] },
+        { midpoint: tensors[2] },
+      );
+      const encoder = device.createCommandEncoder();
+      dispatch(encoder, toYuv, yuvGroup, Math.ceil(cw / 8), Math.ceil(ch / 8));
+      device.queue.submit([encoder.finish()]);
+    },
+    // Copy the decoded planes into `slot`. For every frame after the first (`pair`), queue
+    // the cut decision against the other slot first: cleanup reads it to skip the
+    // temporal blend at a cut, and the midpoint draw reads it to hold the outgoing frame.
+    // Everything stays on the GPU.
+    async ingest(frame, slot, pair) {
+      host ??= new Uint8Array(frameBytes);
+      const nv12 = await copyPlanes(frame, host, width, height);
+      device.queue.writeBuffer(upload, 0, host);
+      const encoder = device.createCommandEncoder();
+      const x = Math.ceil(width / 8),
+        y = Math.ceil(height / 8);
+      dispatch(encoder, nv12 ? unpackNV12 : unpackI420, unpackGroups[nv12 ? 0 : 1], x, y);
+      dispatch(encoder, shrink, shrinkGroups[slot], TW / 8, TH / 4);
+      if (pair) {
+        dispatch(encoder, match, matchGroups[1 - slot], TW / 8, TH / 4);
+        dispatch(encoder, decide, decideGroup, 1, 1);
+      }
+      if (deblocking) {
+        dispatch(encoder, deblockH, deblockGroups[0], x, y);
+        dispatch(encoder, deblockV, deblockGroups[1], x, y);
+      }
+      dispatch(encoder, denoise, denoiseGroups[slot], x, y);
+      dispatch(encoder, toRgb, rgbGroups[slot], x, y);
+      device.queue.submit([encoder.finish()]);
+    },
+    // Source frame indices that start a new shot, plus the unmatched fraction per pair.
+    async cuts(pairs) {
+      const values = await read(log, Math.min(pairs, MAX_PAIRS) * 8);
+      const cuts = [],
+        unmatched = [];
+      for (let i = 0; i < values.length / 2; i++) {
+        unmatched.push(values[2 * i]);
+        if (values[2 * i + 1] === 1) cuts.push(i + 1);
+      }
+      return { cuts, unmatched };
+    },
+    // Queue `slot` (0/1 source, 2 midpoint) for export. `out` is the outgoing source slot
+    // the midpoint falls back to at a cut. Returns a finished VideoFrame once the ring is
+    // full, otherwise null; call drain() at the end.
+    async frame(slot, out, timestamp, duration) {
+      const target = ring[next];
+      next = (next + 1) % ring.length;
+      const encoder = device.createCommandEncoder();
+      dispatch(
+        encoder,
+        emit,
+        emitGroups[slot][out],
+        Math.ceil(targetWidth / 32),
+        Math.ceil(targetHeight / 8),
+      );
+      dispatch(
+        encoder,
+        finish,
+        finishGroup,
+        Math.ceil(targetWidth / 32),
+        Math.ceil(targetHeight / 8),
+      );
+      encoder.copyBufferToBuffer(packed, 0, target, 0, outBytes);
+      device.queue.submit([encoder.finish()]);
+      inFlight.push({
+        target,
+        mapped: target.mapAsync(GPUMapMode.READ),
+        timestamp,
+        duration,
+      });
+      return inFlight.length >= ring.length ? take() : null;
+    },
+    async drain() {
+      const frames = [];
+      while (inFlight.length) frames.push(await take());
+      return frames;
+    },
+    async close() {
+      await Promise.allSettled(inFlight.map(({ mapped }) => mapped));
+      await session.release();
+      for (const b of [...buffers, ...planes, ...ring, raw, scratch, luma, params, upload, packed, thumbs, state, log])
+        b.destroy();
+    },
+  };
+}

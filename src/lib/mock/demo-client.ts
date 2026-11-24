@@ -202,7 +202,7 @@ export class DemoEnhancementClient implements EnhancementApi {
       videoId: request.videoId,
       settings: request.settings,
       input,
-      output: computeOutputDimensions(input.width, input.height, request.settings.scale),
+      output: computeOutputDimensions(input.width, input.height, request.settings.scale, request.settings.targetHeight),
       startedAt: Date.now(),
       canceledAt: null,
       failAt: this.failNext ? DEMO_FAIL_AT_MS : null,

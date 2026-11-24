@@ -8,18 +8,19 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, Query, Request, Response
-from redis.exceptions import RedisError
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from app.core.errors import ApiError, not_found
 from app.db.models import TERMINAL_STATUSES, EnhancementJob, JobStatus
 from app.db.session import session_scope
+from app.processing.base import QualifiedInput
+from app.processing.gameplay_engine import GAMEPLAY_ID
 from app.schemas.api import JobCreate, JobOut
 from app.services import jobs as job_service
 from app.services.queue import QueueUnavailable, discard_message, enqueue_job
 from app.services.retention import purge_assets
-from app.services.workers import online_workers
+from app.services.routing import admission_policy
 
 from .deps import DbDep, EnginesDep, FactoryDep, OptionalOwner, RedisDep, RequiredOwner, SettingsDep, StorageDep, limit
 from .media import authorize_media, media_response
@@ -68,24 +69,7 @@ def create_job(
     if idempotency_key is not None and not _IDEMPOTENCY_KEY.fullmatch(idempotency_key):
         raise ApiError(422, "INVALID_REQUEST", "Idempotency-Key must be 8-128 characters: letters, digits, . _ : -")
 
-    engine = engines.get(body.mode)
-    if engine is None:
-        raise ApiError(422, "UNKNOWN_MODE", "That processing mode does not exist.")
-    info = engine.info
-    if info.requires_gpu:
-        # A GPU engine is only offered when a worker that can run it is online.
-        try:
-            online = any(info.id in worker.engines for worker in online_workers(redis))
-        except RedisError:
-            online = False
-        if not online:
-            raise ApiError(
-                409, "ENGINE_UNAVAILABLE", engine.availability().reason or "That processing mode is not available yet."
-            )
-    if body.preset not in {preset.id for preset in info.presets}:
-        raise ApiError(422, "UNSUPPORTED_PRESET", "That enhancement preset is not available for this mode.")
-    if body.upscale_factor not in info.upscale_factors:
-        raise ApiError(422, "UNSUPPORTED_SCALE", "That upscale factor is not available for this mode.")
+    info, validate_asset = admission_policy(body, engines, redis, settings)
 
     try:
         job, created = job_service.create_job(
@@ -94,13 +78,18 @@ def create_job(
                 owner_id=owner_id,
                 input_asset_id=body.upload_id,
                 engine=info.id,
+                request_id=request.state.request_id,
                 preset=body.preset,
-                upscale_factor=body.upscale_factor,
+                upscale_factor=body.requested_scale,
+                target_height=body.target_height or 0,
                 idempotency_key=idempotency_key,
                 max_attempts=settings.job_max_attempts,
             ),
             max_active_jobs=settings.max_active_jobs_per_owner,
+            validate_asset=validate_asset,
         )
+    except job_service.JobNotFound as exc:
+        raise not_found("job") from exc
     except job_service.AssetUnavailable as exc:
         raise not_found("upload") from exc
     except job_service.IdempotencyConflict as exc:
@@ -117,20 +106,15 @@ def create_job(
 
     if created:
         try:
-            enqueue_job(redis, settings, job.id, engine_id=info.id, attempt_count=0)
-        except QueueUnavailable as exc:
-            # Do not leave a job that looks queued but that no worker will ever see.
-            with session_scope(factory) as session:
-                job_service.fail_job(
-                    session,
-                    job.id,
-                    code="QUEUE_UNAVAILABLE",
-                    message="The processing queue was unavailable, so this job was not started.",
-                    retryable=True,
-                )
-            raise ApiError(
-                503, "QUEUE_UNAVAILABLE", "Processing is temporarily unavailable. Please try again.", retryable=True
-            ) from exc
+            source = (
+                QualifiedInput(job.input_asset.width, job.input_asset.height, job.upscale_factor, job.target_height)
+                if info.id == GAMEPLAY_ID else None
+            )
+            enqueue_job(redis, settings, job.id, engine_id=info.id, attempt_count=0, source=source)
+        except QueueUnavailable:
+            # Publication may have succeeded. The queued row is durable and
+            # maintenance republishes missing deliveries after Redis recovers.
+            logger.warning("dispatch acknowledgement unavailable", extra={"job_id": str(job.id)})
     else:
         response.status_code = 200
 
@@ -139,11 +123,17 @@ def create_job(
 
 
 @router.get("", response_model=list[JobOut])
-def list_jobs(owner_id: OptionalOwner, db: DbDep, settings: SettingsDep, engines: EnginesDep) -> list[JobOut]:
+def list_jobs(
+    owner_id: OptionalOwner, db: DbDep, settings: SettingsDep, engines: EnginesDep,
+    after: uuid.UUID | None = None, limit: Annotated[int, Query(ge=1, le=100)] = 100,
+) -> list[JobOut]:
     """The caller's jobs, newest first."""
     if owner_id is None:
         return []
-    owned = job_service.list_owned_jobs(db, owner_id)
+    try:
+        owned = job_service.list_owned_jobs(db, owner_id, limit, after=after)
+    except job_service.JobNotFound as exc:
+        raise not_found("job") from exc
     stopped = job_service.stopped_stages(db, [job.id for job in owned if job.job_status in TERMINAL_STATUSES])
     return [job_out(job, settings, engines, stopped.get(job.id)) for job in owned]
 
@@ -155,7 +145,7 @@ def get_job(job_id: uuid.UUID, owner_id: OptionalOwner, db: DbDep, settings: Set
 
 @router.post("/{job_id}/cancel", response_model=JobOut)
 def cancel_job(
-    job_id: uuid.UUID, owner_id: OptionalOwner, db: DbDep, settings: SettingsDep, engines: EnginesDep, redis: RedisDep
+    job_id: uuid.UUID, owner_id: OptionalOwner, factory: FactoryDep, settings: SettingsDep, engines: EnginesDep, redis: RedisDep
 ) -> JobOut:
     """Cancel a job.
 
@@ -163,13 +153,17 @@ def cancel_job(
     worker stops within about a second; until then the job reports
     ``cancelRequested: true``. Cancelling a finished job is a no-op.
     """
-    before = _owned(db, owner_id, job_id)
-    was_queued, attempts = before.job_status is JobStatus.QUEUED, before.attempt_count
-    assert owner_id is not None
-    job = job_service.request_cancel(db, owner_id, job_id)
-    if was_queued and job.job_status is JobStatus.CANCELLED:
-        discard_message(redis, job_id, attempts)
-    return _serialize(db, job, settings, engines)
+    if owner_id is None:
+        raise not_found("job")
+    try:
+        with session_scope(factory) as db:
+            job = job_service.request_cancel(db, owner_id, job_id)
+            result = _serialize(db, job, settings, engines)
+    except job_service.JobNotFound as exc:
+        raise not_found("job") from exc
+    if job.job_status is JobStatus.CANCELLED:
+        discard_message(redis, job_id, job.attempt_count)
+    return result
 
 
 @router.delete("/{job_id}", status_code=204)
