@@ -30,5 +30,5 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", "backend", "test-results"]
+  "exclude": ["node_modules", "backend", "test-results", "FORGE-Brand-Assets/videos/model-lab-video"]
 }
