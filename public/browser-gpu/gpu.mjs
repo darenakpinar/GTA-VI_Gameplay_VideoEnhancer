@@ -36,13 +36,13 @@ export async function loadModel(height, signal) {
   ).json();
   const { sha256, calibration } = manifest[height];
   if (!/^[a-f0-9]{64}$/.test(sha256))
-    throw Error("Invalid RIFE package digest.");
+    throw Error("Invalid model package digest.");
   const url = new URL(`./models/${sha256}.onnx.gz`, import.meta.url).href;
   const cache = await caches.open(CACHE).catch(() => null);
   if (cache) await pruneModels(cache, manifest).catch(() => {});
   const cached = await cache?.match(url);
   const response = cached ?? (await fetch(url, { signal }));
-  if (!response.ok) throw Error("RIFE download failed. Retry the download.");
+  if (!response.ok) throw Error("Model download failed. Retry the download.");
   const packed = cached || !cache ? null : response.clone();
   const bytes = await new Response(
     response.body.pipeThrough(new DecompressionStream("gzip")),
@@ -52,7 +52,7 @@ export async function loadModel(height, signal) {
     Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("") !== sha256
   ) {
     await cache?.delete(url);
-    throw Error("RIFE checksum mismatch. Refresh Studio and retry.");
+    throw Error("Model checksum mismatch. Refresh Studio and retry.");
   }
   signal.throwIfAborted();
   if (packed) await cache.put(url, packed).catch(() => {});

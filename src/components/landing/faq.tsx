@@ -27,8 +27,8 @@ const FAQ: { id: string; question: string; answer: React.ReactNode }[] = [
     answer: (
       <p>
         Clips can be up to {UPLOAD_LIMITS.maxDurationSeconds} seconds and {formatBytes(UPLOAD_LIMITS.maxFileSizeBytes)}.
-        The standard input limit is {UPLOAD_LIMITS.maxLongEdge} × {UPLOAD_LIMITS.maxShortEdge}, including
-        the portrait equivalent. Gameplay Studio lists additional sizes supported by its workers.
+        Gameplay Studio accepts landscape 720p and 1080p captures at 30 or 29.97 FPS, and exports them at the
+        original size, 1440p or 4K.
       </p>
     ),
   },
@@ -38,13 +38,13 @@ const FAQ: { id: string; question: string; answer: React.ReactNode }[] = [
     answer: (
       <>
         <p>
-          Gameplay Studio uses AI frame interpolation to produce smoother motion when a qualified GPU
-          worker is online. Standard Enhancer uses FFmpeg to reduce noise and upscale the picture.
+          Gameplay Studio uses AI frame interpolation to double your capture to 60 FPS, with optional GPU
+          upscaling to 1440p or 4K. It renders on your own GPU in the browser or on FORGE cloud GPU workers.
         </p>
         {LIVE ? (
           <p>
             Choose an available mode, submit your clip, then open the Dashboard to follow the job and download
-            the finished file. The <Link href="/technology" className={link}>Technology guide</Link> explains both modes.
+            the finished file. The <Link href="/technology" className={link}>Technology page</Link> walks through the pipeline.
           </p>
         ) : (
           <p>

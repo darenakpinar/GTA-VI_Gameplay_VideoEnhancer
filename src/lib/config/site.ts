@@ -14,7 +14,7 @@ export interface NavItem {
 
 export const GAMEPLAY_LINKS = {
   product: "/studio",
-  technology: "/studio#gameplay-showcase",
+  technology: "/technology",
   workspace: "/studio#gameplay-workspace",
 } as const;
 

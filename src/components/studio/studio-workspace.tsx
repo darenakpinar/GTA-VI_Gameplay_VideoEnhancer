@@ -266,8 +266,8 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
               <h2 className="text-xl font-semibold tracking-tight">Workspace</h2>
               {status}
             </div>
-            <Link href="/studio/standard" className="gameplay-mode-link inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 text-xs font-medium text-muted-foreground hover:text-foreground">
-              Standard enhancer
+            <Link href="/technology" className="gameplay-mode-link inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 text-xs font-medium text-muted-foreground hover:text-foreground">
+              How it works
               <ArrowUpRight aria-hidden className="size-3.5" />
             </Link>
           </div>

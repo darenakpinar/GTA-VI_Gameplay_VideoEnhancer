@@ -66,7 +66,7 @@ export function GameplayCaptureGuide() {
           Use a 30 FPS capture or a 60 FPS recording where each frame appears twice.
         </p>
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
-          If your footage already has 60 unique frames per second, use Standard Enhancer to upscale.
+          Footage that already has 60 unique frames per second contains the target motion, so it does not need interpolation.
         </p>
       </div>
       <div className="gameplay-guide-visual relative hidden xl:block">

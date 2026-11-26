@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { GAMEPLAY_LINKS } from "@/lib/config/site";
 import {
   ArrowRight,
   ScanLine,
@@ -11,11 +10,9 @@ import {
   History,
   ListOrdered,
   MonitorSmartphone,
-  Network,
   Share2,
   SlidersHorizontal,
   Upload,
-  VideoOff,
 } from "lucide-react";
 import { Reveal } from "@/components/layout/reveal";
 import { API_BASE_URL } from "@/lib/config/site";
@@ -31,24 +28,24 @@ import { FeatureGlyph, type GlyphKind } from "./feature-glyph";
 
 const FEATURES: { glyph: GlyphKind; title: string; body: string }[] = [
   {
+    glyph: "detail",
+    title: "AI frame interpolation",
+    body: "Builds a new in-between frame for every pair, doubling a 30 FPS capture to an exact 60 FPS (59.94 for 29.97).",
+  },
+  {
     glyph: "resolution",
-    title: "AI Super Resolution",
-    body: "Upscale low-resolution video to twice its size, reconstructing detail rather than stretching pixels.",
+    title: "GPU upscale to 4K",
+    body: "Takes 720p and 1080p captures to 2560 × 1440 or 3840 × 2160 in the same render.",
   },
   {
     glyph: "denoise",
-    title: "Intelligent Denoising",
-    body: "Reduce sensor grain and low-light noise while keeping motion and edges stable.",
+    title: "Hybrid GPU rendering",
+    body: "Render on your own graphics card right in the browser, or send the clip to FORGE cloud GPU workers.",
   },
   {
     glyph: "artifacts",
-    title: "Artifact Reduction",
-    body: "Clean up the blocking, banding and smearing left behind by heavy compression.",
-  },
-  {
-    glyph: "detail",
-    title: "Detail Restoration",
-    body: "Recover perceived clarity in textures, text and fine lines.",
+    title: "Verified exports",
+    body: "Every export is checked for frame count, timing, size and audio before it can be downloaded.",
   },
 ];
 
@@ -59,11 +56,11 @@ export function Features() {
         <div className="flex flex-wrap items-end justify-between gap-6">
           <SectionHeader
             eyebrow="Capabilities"
-            title="Four kinds of repair, one pass"
-            description="The enhancement capabilities ClipRescue is designed around."
+            title="Smoother, sharper gameplay in one pass"
+            description="What Gameplay Studio does to every export."
           />
-          <StatusPill tone="amber" dot>
-            In development · not yet functional
+          <StatusPill tone="green" dot>
+            Live in Gameplay Studio
           </StatusPill>
         </div>
 
@@ -80,7 +77,7 @@ export function Features() {
               <h3 className="mt-4 text-base font-semibold text-foreground">{feature.title}</h3>
               <p className="mt-2 flex-1 text-sm leading-relaxed text-muted-foreground">{feature.body}</p>
               <p className="mt-5 font-mono text-[0.68rem] tracking-[0.1em] text-muted-foreground uppercase">
-                Requires GPU backend
+                Gameplay Studio
               </p>
             </Reveal>
           ))}
@@ -100,33 +97,33 @@ const LIVE = API_BASE_URL !== null;
 const STEPS = [
   {
     icon: Upload,
-    title: "Upload your footage",
-    body: "Drop in an MP4. It is validated and inspected in your browser before anything else happens.",
+    title: "Drop in your capture",
+    body: "A 720p or 1080p MP4 at 30 FPS, up to 30 seconds. It is checked in your browser before anything renders.",
     status: "Works today",
     tone: "green",
   },
   {
     icon: SlidersHorizontal,
-    title: "Choose your enhancement settings",
-    body: "Pick a preset and see the exact output dimensions your clip will be scaled to.",
+    title: "Choose GPU and output",
+    body: "Render on your own GPU or in the cloud, at the original size, 1440p or 4K.",
     status: "Works today",
     tone: "green",
   },
   {
     icon: Download,
-    title: "Process and download your result",
+    title: "Render, compare, download",
     body: LIVE
-      ? "Your clip is processed on the FORGE backend with conventional FFmpeg filters (AI restoration on GPU servers comes next), then compared side by side and downloaded."
-      : "Your clip is enhanced on GPU servers, then compared side by side and downloaded.",
-    status: LIVE ? "Works today · standard mode" : "Simulated in Phase 1",
-    tone: LIVE ? "green" : "amber",
+      ? "AI interpolation renders the 60 FPS export. Compare it with your original side by side, then download the verified MP4."
+      : "AI interpolation renders the 60 FPS export on your GPU. Compare it with your original, then download the verified MP4.",
+    status: "Works today",
+    tone: "green",
   },
 ] as const;
 
 export function HowItWorks() {
   return (
     <section id="how-it-works" className="container-page scroll-mt-20 py-20 sm:py-28">
-      <SectionHeader eyebrow="How it works" title="Three steps from rough to restored" align="center" />
+      <SectionHeader eyebrow="How it works" title="Three steps from 30 to 60 FPS" align="center" />
 
       <ol className="relative mt-14 grid gap-10 md:grid-cols-3 md:gap-6">
         <span
@@ -158,11 +155,11 @@ export function HowItWorks() {
 /* -------------------------------------------------------------------------- */
 
 const USE_CASES = [
-  { icon: Gamepad2, title: "Gaming clips", body: "Captures and highlights recorded at low bitrates." },
-  { icon: Share2, title: "Social media videos", body: "Clips that have been re-uploaded and recompressed." },
-  { icon: Clapperboard, title: "Creator footage", body: "B-roll and inserts that fall short of the main camera." },
-  { icon: History, title: "Old personal videos", body: "Family recordings from early phones and camcorders." },
-  { icon: VideoOff, title: "Low-quality recordings", body: "Screen shares, webcams and dim, noisy rooms." },
+  { icon: Gamepad2, title: "GTA VI captures", body: "Console and PC recordings locked at 30 FPS." },
+  { icon: Clapperboard, title: "Highlights & montages", body: "Chases, stunts and set pieces that deserve smooth motion." },
+  { icon: Share2, title: "Social clips", body: "Short posts for X, TikTok and YouTube Shorts." },
+  { icon: MonitorSmartphone, title: "Creator B-roll", body: "Gameplay inserts for videos, streams and thumbnails." },
+  { icon: History, title: "Replays", body: "Re-render favourite moments at 60 FPS and up to 4K." },
 ] as const;
 
 export function UseCases() {
@@ -170,8 +167,8 @@ export function UseCases() {
     <section className="container-page pb-20 sm:pb-28">
       <SectionHeader
         eyebrow="Who it is for"
-        title="Footage worth a second look"
-        description="ClipRescue is aimed at short clips where the moment matters more than the camera that caught it."
+        title="Made for gameplay creators"
+        description="Gameplay Studio is built for short captures where every frame of motion counts."
       />
       <ul className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {USE_CASES.map((item, index) => (
@@ -191,11 +188,11 @@ export function UseCases() {
 /* -------------------------------------------------------------------------- */
 
 const PIPELINE = [
-  { icon: MonitorSmartphone, title: "Studio", detail: "Web client" },
-  { icon: Network, title: "API gateway", detail: "Uploads and jobs" },
-  { icon: ListOrdered, title: "Job queue", detail: "Ordering and retries" },
-  { icon: Cpu, title: "GPU workers", detail: "Restoration models" },
-  { icon: Database, title: "Object storage", detail: "Sources and results" },
+  { icon: MonitorSmartphone, title: "Gameplay Studio", detail: "Checks your capture in the browser" },
+  { icon: Cpu, title: "Your GPU or cloud GPU", detail: "Hybrid rendering" },
+  { icon: ScanLine, title: "AI interpolation + upscale", detail: "60 FPS, up to 4K" },
+  { icon: ListOrdered, title: "Verification", detail: "Frames, timing, size, audio" },
+  { icon: Database, title: "Your export", detail: "Download or Dashboard" },
 ] as const;
 
 export function Technology() {
@@ -206,22 +203,22 @@ export function Technology() {
           <div>
             <SectionHeader
               eyebrow="Technology"
-              title="Four edge servers for one frame pipeline"
-              description="The FORGE edge cluster is a design for four dedicated AI servers. Each node takes on a different part of a gameplay export."
+              title="One hybrid GPU pipeline for every frame"
+              description="Every export follows the same path, whether it renders on your own graphics card or on FORGE cloud GPU workers."
             />
             <div className="mt-6 flex flex-col gap-4 text-sm leading-relaxed text-muted-foreground">
               <p>
-                Frame preparation feeds the interpolation worker. The scaling worker can then
-                resize those frames before the export worker encodes the finished clip.
+                On your GPU, the clip never leaves your device: the browser runs the model and
+                encodes the MP4 locally. In the cloud, a FORGE GPU worker renders the same export
+                and Gameplay Studio shows which output sizes are available right now.
               </p>
               <p>
-                This concept budgets 16 GB of GPU memory per worker. Open Studio to see which
-                processing profiles currently have a qualified worker online.
+                The Technology page lets you step through the pipeline in 3D.
               </p>
             </div>
             <Button asChild variant="outline" className="mt-8">
-              <Link href={GAMEPLAY_LINKS.workspace}>
-                See the workflow in the Studio
+              <Link href="/technology">
+                Explore the technology
                 <ArrowRight />
               </Link>
             </Button>
@@ -229,8 +226,8 @@ export function Technology() {
 
           <Reveal ledge className="rounded-3xl border border-border-tint bg-background p-6 sm:p-8">
             <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-foreground">Planned processing path</h3>
-              <StatusPill tone="neutral">Planned architecture</StatusPill>
+              <h3 className="text-sm font-semibold text-foreground">Processing path</h3>
+              <StatusPill tone="green" dot>Live</StatusPill>
             </div>
 
             <ol className="mt-6 flex flex-col">
@@ -253,18 +250,6 @@ export function Technology() {
               ))}
             </ol>
 
-            <dl className="mt-6 grid gap-3 border-t border-border pt-6 sm:grid-cols-2">
-              {["Frame preparation", "Interpolation", "Upscaling", "Export"].map((role, index) => (
-                <div key={role} className="rounded-xl border border-border bg-card px-4 py-3">
-                  <dt className="font-mono text-[0.68rem] tracking-[0.1em] text-primary uppercase">Edge AI server 0{index + 1}</dt>
-                  <dd className="mt-1 text-sm font-medium text-foreground">{role}</dd>
-                  <dd className="mt-1 text-xs text-muted-foreground">GeForce RTX 5090 · 32 GB GDDR7</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-              Proposed hardware configuration. Studio reports live availability separately.
-            </p>
           </Reveal>
         </div>
       </div>
@@ -345,7 +330,7 @@ export function FinalCta() {
           </h2>
           <p className="mx-auto mt-4 max-w-lg text-base leading-relaxed text-slate-300 sm:text-lg">
             {LIVE
-              ? "Upload a video, pick a preset and download the processed result. Standard Enhancement is conventional processing, not AI."
+              ? "Drop in a 30 FPS gameplay capture, choose your GPU or the cloud, and download a smooth 60 FPS export."
               : "Load a video, explore the settings and walk through the workflow. It runs in demo mode, entirely in your browser."}
           </p>
           <div className="mt-9 flex flex-col justify-center gap-3 sm:flex-row">

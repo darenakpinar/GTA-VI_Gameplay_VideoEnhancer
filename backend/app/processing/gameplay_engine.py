@@ -72,7 +72,7 @@ class GameplayEngine(EnhancementEngine):
         id=GAMEPLAY_ID,
         label="GTA 6 Gameplay",
         kind="ai",
-        technology="Practical-RIFE 4.25",
+        technology="AI frame interpolation",
         description="Use AI interpolation for a 60 FPS export. Keep the source resolution or upscale to 1440p or 4K.",
         presets=(PresetSpec("balanced", "Gameplay", "60 FPS motion with optional 1440p or 4K upscaling."),),
         upscale_factors=(1, 2),
