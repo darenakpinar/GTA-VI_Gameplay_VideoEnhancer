@@ -91,6 +91,7 @@ export const TUNING = {
 
 // stats: measure() results for the sampled frames; scale: output height / source height;
 // bits: average video bits per pixel per frame, or null when unknown.
+/** @param {number | null} [bits] */
 export function tune(stats, scale = 1, bits = null) {
   if (!stats.length) return { ...NO_FILTERS, measured: null };
   const noise = median(stats.map((s) => s.noise));
