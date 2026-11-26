@@ -22,7 +22,7 @@ try {
     const response=await route.fetch();
     let body=await response.text();
     if(fault) {
-      const needle="ingest(frame, slot) {";
+      const needle="ingest(frame, slot, pair) {";
       assert.ok(body.includes(needle));
       body=body.replace(needle,needle+(fault==="loss"?' device.destroy(); throw Error("GPU connection lost.");':' throw new DOMException("Allocation failed","GPUOutOfMemoryError");'));
     }

@@ -1,7 +1,8 @@
 // Usage: node scripts/browser-gpu/benchmark.mjs source.mp4 height effort output.mp4 [effort@fraction]
 // The optional last argument changes effort once that fraction of frames is encoded,
 // e.g. 25@0.33, to measure how the time estimate recalibrates.
-// FILTERS=off renders without per-video cleanup and finishing (parity qualification).
+// FILTERS=off renders without per-video cleanup and finishing (parity qualification);
+// FILTERS='{"sharpen":60,…}' sets strengths by hand instead of tuning them.
 import { chromium } from "@playwright/test";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
@@ -9,7 +10,12 @@ import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { once } from "node:events";
 const [input, target, effort, output, change] = process.argv.slice(2);
-const filters = process.env.FILTERS === "off" ? "off" : "auto";
+const filters =
+  process.env.FILTERS === "off"
+    ? "off"
+    : process.env.FILTERS?.startsWith("{")
+      ? JSON.parse(process.env.FILTERS)
+      : "auto";
 if (!input || !output)
   throw Error("Expected input.mp4, target height, effort, and output.mp4.");
 const root = path.resolve("public/browser-gpu");
