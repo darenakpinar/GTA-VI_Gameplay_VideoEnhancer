@@ -77,6 +77,13 @@ async function copyAudio(track, source, start, signal) {
   source.close();
   return packets;
 }
+function pickStrengths(values) {
+  return Object.fromEntries(
+    Object.keys(NO_FILTERS)
+      .filter((key) => Number.isFinite(values[key]))
+      .map((key) => [key, Math.max(0, Math.min(100, values[key]))]),
+  );
+}
 // Pick filter strengths for this video from frames sampled across the whole clip and
 // the encode's bits per pixel (see tune.mjs).
 const SAMPLES = 8;
@@ -151,11 +158,14 @@ async function render(job, run) {
     );
     const parityMAE = await renderer.validate(calibration);
     signal.throwIfAborted();
-    // `filters: "off"` renders without cleanup or finishing, for parity qualification.
+    // `filters: "off"` renders without cleanup or finishing, for parity qualification;
+    // an object of strengths (0–100) overrides the per-video tuning.
     const filters =
       job.filters === "off"
         ? { ...NO_FILTERS, measured: null }
-        : await analyse(video, times, width, height, rate, target, signal);
+        : job.filters && typeof job.filters === "object"
+          ? { ...NO_FILTERS, ...pickStrengths(job.filters), measured: null }
+          : await analyse(video, times, width, height, rate, target, signal);
     renderer.configure(filters);
     const dir = await directory();
     const handle = await dir.getFileHandle(id, { create: true });

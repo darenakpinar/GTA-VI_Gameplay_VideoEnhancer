@@ -8,10 +8,12 @@ drops from 100% to 25% a third of the way in, reporting pacing and time-estimate
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
 import statistics
 import subprocess
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 
@@ -20,6 +22,11 @@ BENCHMARK = "scripts/browser-gpu/benchmark.mjs"
 # matrix or full/limited range mix-up costs well over 10 dB in at least one plane.
 MIN_PSNR = {"y": 38.0, "u": 40.0, "v": 40.0}
 MIN_PSNR_UPSCALED = {"y": 32.0, "u": 36.0, "v": 36.0}
+# Per-video cleanup and sharpening change pixels on purpose, so filtered exports are held
+# to looser floors; the level check still catches colour errors (the sRGB transfer bug
+# lifted mid-tones by up to 10 code values).
+MIN_PSNR_FILTERED = {"y": 28.0, "u": 34.0, "v": 34.0}
+MAX_LEVEL_SHIFT = 1.0  # mean code-value difference per plane
 EXPECTED_TAGS = dict(color_primaries="bt709", color_transfer="bt709", color_space="bt709", color_range="tv")
 
 
@@ -73,7 +80,25 @@ def compare(source, result, height, metric):
     return {k.lower(): float(v) for k, v in re.findall(r"\b([YUVyuv]|All|average):(-?[\d.]+|inf)", line)}
 
 
-def colour(source, result, height):
+def levels(source, result, height):
+    """Mean Y/U/V of the source (resized like compare()) and of the even output frames."""
+    width = height * 16 // 9
+    with tempfile.TemporaryDirectory() as work:
+        files = [Path(work) / "source.txt", Path(work) / "result.txt"]
+        graph = (f"[0:v]setpts=N/TB,scale={width}:{height}:flags=bicubic:param0=0:param1=0.5,format=yuv420p,"
+                 f"signalstats,metadata=print:file={files[0]}[a];"
+                 f"[1:v]select='not(mod(n\\,2))',setpts=N/TB,format=yuv420p,signalstats,metadata=print:file={files[1]}[b]")
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-i", str(result), "-filter_complex", graph,
+                        "-map", "[a]", "-f", "null", "-", "-map", "[b]", "-f", "null", "-"], check=True)
+        means = []
+        for file in files:
+            text = file.read_text()
+            means.append({plane.lower(): statistics.fmean(float(v) for v in re.findall(rf"lavfi\.signalstats\.{plane}AVG=([\d.]+)", text))
+                          for plane in "YUV"})
+    return {plane: means[1][plane] - means[0][plane] for plane in "yuv"}
+
+
+def colour(source, result, height, filtered=False):
     after, before = video_stream(result), video_stream(source)
     tags = {key: after.get(key, "unknown") for key in EXPECTED_TAGS}
     # Exports keep the source's tagged colour description; untagged HD sources mean BT.709.
@@ -81,10 +106,13 @@ def colour(source, result, height):
                 for key, value in EXPECTED_TAGS.items()}
     psnr = compare(source, result, height, "psnr")
     ssim = compare(source, result, height, "ssim")
-    floor = MIN_PSNR if height == int(before["height"]) else MIN_PSNR_UPSCALED
+    shift = levels(source, result, height)
+    floor = MIN_PSNR_FILTERED if filtered else MIN_PSNR if height == int(before["height"]) else MIN_PSNR_UPSCALED
     problems = [f"{key}={tags[key]} (expected {value})" for key, value in expected.items() if tags[key] != value]
     problems += [f"PSNR {plane}={psnr[plane]:.1f} dB < {minimum}" for plane, minimum in floor.items() if psnr[plane] < minimum]
-    return dict(tags=tags, psnr=psnr, ssim=ssim, passed=not problems, problems=problems)
+    problems += [f"mean {plane} shifted {value:+.2f}" for plane, value in shift.items() if abs(value) > MAX_LEVEL_SHIFT]
+    return dict(tags=tags, psnr=psnr, ssim=ssim, level_shift=shift, filtered=filtered, passed=not problems,
+                problems=problems)
 
 
 def eta_error(events, frames, fraction):
@@ -95,9 +123,12 @@ def eta_error(events, frames, fraction):
     return abs(point["eta"] - actual) / actual
 
 
+FILTERS = "auto"
+
+
 def render(source, target, effort, dest, change=None):
     command = ["node", BENCHMARK, str(source), str(target), str(effort), str(dest)] + ([change] if change else [])
-    subprocess.run(command, check=True, timeout=3 * 3600)
+    subprocess.run(command, check=True, timeout=3 * 3600, env={**os.environ, "FILTERS": FILTERS})
     return json.loads(Path(str(dest) + ".json").read_text())
 
 
@@ -112,9 +143,10 @@ def attempt(row, source, target, effort, dest, change=None, eta_at=0.5, check_co
                    render_seconds=(last["ms"] - begin) / 1000, fps=frames * 1000 / (last["ms"] - begin),
                    eta_relative_error=eta_error(raw["events"], frames, eta_at), cuts=last.get("cuts"),
                    model_digest=last["sha256"], parity_mae=last.get("parityMAE"), browser=raw["browser"],
-                   gpu=raw.get("device") or raw.get("architecture"))
+                   gpu=raw.get("device") or raw.get("architecture"), filters=last.get("filters"))
         if check_colour:
-            row["colour"] = colour(source, dest, target)
+            strengths = {k: v for k, v in (last.get("filters") or {}).items() if k != "measured"}
+            row["colour"] = colour(source, dest, target, filtered=any(strengths.values()))
             if not row["colour"]["passed"]:
                 row.update(passed=False, error="; ".join(row["colour"]["problems"]))
     except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as exc:
@@ -180,9 +212,13 @@ def main():
     p.add_argument("--efforts", type=lambda s: [int(v) for v in s.split(",")], default=[25, 50, 100])
     p.add_argument("--sweep-seconds", type=float, default=10)
     p.add_argument("--only", choices=["gate", "sweep"], help="Run one part only")
+    p.add_argument("--filters", choices=["auto", "off"], default="auto",
+                   help="Per-video cleanup and finishing; off holds exports to the unfiltered colour floors")
     args = p.parse_args()
+    global FILTERS
+    FILTERS = args.filters
     args.output.mkdir(parents=True, exist_ok=True)
-    report = dict(device=args.device, power=args.power, platform=platform.platform(), attempts=[])
+    report = dict(device=args.device, power=args.power, platform=platform.platform(), filters=args.filters, attempts=[])
 
     def save():
         (args.output / "qualification.json").write_text(json.dumps(report, indent=2))

@@ -472,6 +472,10 @@ export async function createRenderer(
       let b=floor(p); let t=p-b; let x=i32(b.x); let y=i32(b.y);
       return mix(mix(L(x,y),L(x+1,y),t.x),mix(L(x,y+1),L(x+1,y+1),t.x),t.y);
     }
+    // Local-contrast ring: 8 points at 4 source pixels.
+    const RING=array<vec2f,8>(${Array.from({ length: 8 }, (_, k) =>
+      `vec2f(${(Math.cos((k * Math.PI) / 4) * 4 * spacing).toFixed(4)},${(Math.sin((k * Math.PI) / 4) * 4 * spacing).toFixed(4)})`,
+    ).join(",")});
     fn finish(x:i32,y:i32)->f32 {
       let c=L(x,y); let s=${spacing};
       var blur=0.0; var lo=c; var hi=c;
@@ -490,12 +494,10 @@ export async function createRenderer(
         }
       }
       if(f.detail>0.0){
+        let p=vec2f(f32(x),f32(y));
         var ring=0.0;
-        for(var k=0;k<12;k++){
-          let a=f32(k)*0.5235988;
-          ring+=B(vec2f(f32(x),f32(y))+vec2f(cos(a),sin(a))*${4 * spacing}.0);
-        }
-        v+=f.detail*(c-ring/12.0);
+        for(var k=0;k<8;k++){ring+=B(p+RING[k]);}
+        v+=f.detail*(c-ring/8.0);
       }
       if(f.sharpen>0.0){
         let h=c-blur;
