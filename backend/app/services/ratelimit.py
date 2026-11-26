@@ -8,6 +8,8 @@ import time
 from redis import Redis
 from redis.exceptions import RedisError
 
+from app.core.errors import ApiError
+
 logger = logging.getLogger("forge.ratelimit")
 
 
@@ -20,9 +22,7 @@ class RateLimited(Exception):
 def enforce(redis: Redis, scope: str, identity: str, limit: int, window_seconds: int) -> None:
     """Count one request for ``identity``; raise RateLimited once the window is full.
 
-    If Redis is unreachable the request is allowed and the failure is logged:
-    uploads keep working through a Redis outage, and the other limits
-    (file size, active jobs per owner) do not depend on Redis.
+    If Redis is unreachable, defer admission until counters are available.
     """
     if limit <= 0:
         return
@@ -33,8 +33,8 @@ def enforce(redis: Redis, scope: str, identity: str, limit: int, window_seconds:
         pipeline.incr(key)
         pipeline.expire(key, window_seconds + 5)
         count = int(pipeline.execute()[0])
-    except RedisError:
-        logger.warning("rate limiter unavailable; allowing request", extra={"scope": scope})
-        return
+    except RedisError as exc:
+        logger.warning("rate limiter unavailable", extra={"scope": scope})
+        raise ApiError(503, "LIMITER_UNAVAILABLE", "Please try again shortly.", retryable=True) from exc
     if count > limit:
         raise RateLimited(retry_after=window_seconds - int(time.time() % window_seconds))

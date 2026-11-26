@@ -5,6 +5,7 @@
  * Keeping the wire shapes here means components never see backend field
  * names, and a backend change is absorbed in one file.
  */
+import { normalizeLoopbackUrl } from "@/lib/config/site";
 import type {
   EnhancementJob,
   EnhancementPresetId,
@@ -210,9 +211,9 @@ export function toJob(job: WireJob): EnhancementJob {
       output && downloadable
         ? {
             jobId: job.id,
-            outputUrl: output.previewUrl!,
-            downloadUrl: output.downloadUrl!,
-            originalUrl: job.input.available ? job.input.contentUrl : null,
+            outputUrl: normalizeLoopbackUrl(output.previewUrl!),
+            downloadUrl: normalizeLoopbackUrl(output.downloadUrl!),
+            originalUrl: job.input.available && job.input.contentUrl ? normalizeLoopbackUrl(job.input.contentUrl) : null,
             fileName: output.filename,
             width: output.width,
             height: output.height,

@@ -13,6 +13,7 @@ const API_URL = process.env.FORGE_API_URL ?? "http://localhost:8000";
 
 export default defineConfig({
   testDir: "./e2e",
+  testIgnore: "**/production/**",
   globalSetup: "./e2e/global-setup.ts",
   // Jobs share one local worker, so run the specs one after another.
   fullyParallel: false,

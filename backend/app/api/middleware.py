@@ -7,7 +7,8 @@ import time
 import uuid
 from http.cookies import SimpleCookie
 
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import Settings
@@ -49,6 +50,7 @@ class ResponseMiddleware:
             if message["type"] == "http.response.start":
                 status_code = message["status"]
                 headers = MutableHeaders(scope=message)
+                headers.setdefault("Cache-Control", "private, no-store")
                 headers.setdefault("X-Content-Type-Options", "nosniff")
                 headers["X-Request-ID"] = request_id
                 headers.setdefault("Referrer-Policy", "no-referrer")
@@ -58,9 +60,15 @@ class ResponseMiddleware:
             await send(message)
 
         try:
+            if scope["method"] not in {"GET", "HEAD", "OPTIONS"}:
+                origin = Headers(scope=scope).get("origin")
+                if origin not in self.settings.cors_origin_list:
+                    error = JSONResponse({"code": "ORIGIN_INVALID", "message": "Open FORGE to continue.", "retryable": False}, status_code=403)
+                    await error(scope, receive, send_wrapper)
+                    return
             await self.app(scope, receive, send_wrapper)
         finally:
-            # Path only: query strings can carry media signatures.
+            # Keep query strings out of request logs.
             logger.info(
                 "request",
                 extra={

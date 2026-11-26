@@ -1,9 +1,8 @@
-"""Storage adapters, key safety, signed URLs and file-name handling."""
+"""Storage adapters, key safety, session tokens and file-name handling."""
 
 from __future__ import annotations
 
 import os
-import time
 import uuid
 from pathlib import Path
 
@@ -12,12 +11,9 @@ import pytest
 from app.core.config import Settings
 from app.core.security import (
     hash_session_token,
-    media_url_expiry,
     new_session_token,
     output_display_name,
     sanitize_display_name,
-    sign_media,
-    verify_media_signature,
 )
 from app.services.storage import (
     LocalStorage,
@@ -146,27 +142,6 @@ def test_display_names_are_bounded():
     assert output_display_name("holiday.mp4", 2) == "holiday-forge-2x.mp4"
 
 
-def test_media_signatures():
-    secret, asset = "s" * 40, uuid.uuid4()
-    expires = int(time.time()) + 60
-    signature = sign_media(secret, asset, expires)
-
-    assert verify_media_signature(secret, asset, expires, signature)
-    assert not verify_media_signature(secret, uuid.uuid4(), expires, signature)  # Another file.
-    assert not verify_media_signature(secret, asset, expires + 1, signature)  # Extended expiry.
-    assert not verify_media_signature("other-secret", asset, expires, signature)
-    assert not verify_media_signature(secret, asset, expires, signature[:-1] + "0")
-    past = int(time.time()) - 1
-    assert not verify_media_signature(secret, asset, past, sign_media(secret, asset, past))  # Expired.
-
-
-def test_media_url_expiry_is_stable_within_a_window_and_bounded():
-    now = 1_000_000.0
-    assert media_url_expiry(900, now) == media_url_expiry(900, now + 100)  # Same URL while a video plays.
-    remaining = media_url_expiry(900, now) - now
-    assert 900 <= remaining <= 1800
-
-
 def test_session_tokens_are_random_and_stored_hashed():
     tokens = {new_session_token() for _ in range(100)}
     assert len(tokens) == 100 and all(len(token) >= 43 for token in tokens)
@@ -175,11 +150,11 @@ def test_session_tokens_are_random_and_stored_hashed():
 
 
 def test_production_refuses_insecure_configuration():
-    with pytest.raises(ValueError, match="FORGE_SECRET_KEY"):
-        Settings(_env_file=None, environment="production")
     with pytest.raises(ValueError, match="COOKIE_SECURE"):
-        Settings(_env_file=None, environment="production", secret_key="k" * 48)
-    Settings(_env_file=None, environment="production", secret_key="k" * 48, session_cookie_secure=True)
+        Settings(_env_file=None, environment="production")
+    with pytest.raises(ValueError, match="FORGE_CORS_ORIGINS"):
+        Settings(_env_file=None, environment="production", session_cookie_secure=True)
+    Settings(_env_file=None, environment="production", session_cookie_secure=True, cors_origins="https://forge.example")
     with pytest.raises(ValueError, match="S3_BUCKET"):
         Settings(_env_file=None, storage_backend="s3")
 
@@ -216,7 +191,7 @@ def test_job_runs_end_to_end_on_s3_storage(env, clips, tmp_path: Path):
     set_runtime(Runtime(settings=worker_settings, sessions=env.sessions, storage=storage, redis=env.redis))
     client = TestClient(
         create_app(env.settings, session_factory=env.sessions, storage=storage, redis=env.redis),
-        base_url="http://localhost:8000",
+        base_url="http://localhost:8000", headers={"Origin": "http://localhost:3000"},
     )
 
     job = create_job(client, upload(client, clips["valid"]).json()["id"]).json()

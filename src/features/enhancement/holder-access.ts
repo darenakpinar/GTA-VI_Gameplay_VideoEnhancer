@@ -56,18 +56,34 @@ export async function getHolderVerification(): Promise<HolderVerification | null
   return address && expiresInMs > 0 ? { address, expiresAt: Date.now() + expiresInMs } : null;
 }
 
+export async function disconnectHolder() {
+  await walletApi("disconnect", {});
+  stopWatchingWallet?.();
+  window.dispatchEvent(new Event("forge:holder-disconnected"));
+}
+
+let stopWatchingWallet: (() => void) | undefined;
+
 export function useHolderVerification(enabled: boolean) {
   const [verification, setVerification] = useState<HolderVerification | null>();
   const generation = useRef(0);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
+    function clear() {
+      generation.current += 1;
+      setVerification(null);
+    }
+    window.addEventListener("forge:holder-disconnected", clear);
     const requestGeneration = generation.current;
     function applyStatus(value: HolderVerification | null) {
       if (active && requestGeneration === generation.current) setVerification(value);
     }
     getHolderVerification().then(applyStatus, () => applyStatus(null));
-    return () => { active = false; };
+    return () => {
+      active = false;
+      window.removeEventListener("forge:holder-disconnected", clear);
+    };
   }, [enabled]);
 
   useEffect(() => {
@@ -100,8 +116,45 @@ export async function verifyHolder(policy: HolderPolicy, provider = defaultBrows
   const { message } = await walletApi<{ message: string }>("challenge", { address });
   const bytes = Array.from(new TextEncoder().encode(message), byte => byte.toString(16).padStart(2, "0")).join("");
   const signature = await requestWallet(provider, { method: "personal_sign", params: ["0x" + bytes, address] });
-  const proof = await walletApi<{ address: string; expiresInMs: number }>("verify", { address, signature });
-  return { address: proof.address, expiresAt: Date.now() + proof.expiresInMs };
+  // Watch before the final account check so a switch during the API call is observed.
+  stopWatchingWallet?.();
+  const events = ["accountsChanged", "chainChanged", "disconnect"];
+  let changed = false;
+  let verified = false;
+  const forget = () => {
+    for (const event of events) provider.removeListener?.(event, revoke);
+    if (stopWatchingWallet === forget) stopWatchingWallet = undefined;
+  };
+  const revoke = () => {
+    changed = true;
+    forget();
+    if (verified) {
+      window.dispatchEvent(new Event("forge:holder-disconnected"));
+      void disconnectHolder().catch(() => {});
+    }
+  };
+  if (provider.on && provider.removeListener) {
+    for (const event of events) provider.on(event, revoke);
+    stopWatchingWallet = forget;
+  }
+  const changedMessage = "Your wallet changed. Connect again to verify the selected account.";
+  try {
+    const current = await requestWallet(provider, { method: "eth_accounts" });
+    const currentChain = await requestWallet(provider, { method: "eth_chainId" });
+    if (changed || !Array.isArray(current) || String(current[0]).toLowerCase() !== address.toLowerCase() ||
+        Number(currentChain) !== policy.chainId) throw new Error(changedMessage);
+
+    const proof = await walletApi<WalletStatus>("verify", { address, signature });
+    if (changed || !proof.address) {
+      await disconnectHolder();
+      throw new Error(changedMessage);
+    }
+    verified = true;
+    return { address: proof.address, expiresAt: Date.now() + proof.expiresInMs };
+  } catch (error) {
+    forget();
+    throw error;
+  }
 }
 
 async function requestWallet(provider: BrowserWallet, args: Parameters<BrowserWallet["request"]>[0]) {

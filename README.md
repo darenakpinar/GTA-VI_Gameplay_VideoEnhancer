@@ -136,13 +136,13 @@ ffmpeg -y -f lavfi -i "testsrc2=size=640x360:rate=30:duration=3" -f lavfi -i "si
 Upload it (the cookie jar holds your guest session):
 
 ```bash
-curl -s -c /tmp/forge.jar -b /tmp/forge.jar -F "file=@/tmp/clip.mp4;type=video/mp4" http://localhost:8000/api/v1/uploads
+curl -s -H "Origin: http://localhost:3000" -c /tmp/forge.jar -b /tmp/forge.jar -F "file=@/tmp/clip.mp4;type=video/mp4" http://localhost:8000/api/v1/uploads
 ```
 
 Create a job with the `id` from the response:
 
 ```bash
-curl -s -c /tmp/forge.jar -b /tmp/forge.jar -H "Content-Type: application/json" -d '{"uploadId":"<UPLOAD_ID>","preset":"balanced","upscaleFactor":2}' http://localhost:8000/api/v1/jobs
+curl -s -H "Origin: http://localhost:3000" -c /tmp/forge.jar -b /tmp/forge.jar -H "Content-Type: application/json" -d '{"uploadId":"<UPLOAD_ID>","preset":"balanced","upscaleFactor":2}' http://localhost:8000/api/v1/jobs
 ```
 
 Poll it, then download the result:
@@ -170,7 +170,6 @@ to change:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `FORGE_SECRET_KEY` | dev placeholder | Signs media URLs. Must be 32+ random characters in production |
 | `FORGE_DATABASE_URL` | SQLite file | PostgreSQL URL in `.env.example` |
 | `FORGE_REDIS_URL` | `redis://localhost:6379/0` | Queue, rate limits, worker registry |
 | `FORGE_PUBLIC_API_URL` | `http://localhost:8000` | How the browser reaches the API (used in media URLs) |
@@ -309,7 +308,7 @@ What the backend tests cover:
 | Processing (real FFmpeg) | full pipeline and independent FFprobe check of the download, all presets, silent clips, range requests, measured progress |
 | Failure handling | corrupt input, output failing verification, transient failure retried, retries exhausted, timeout, duplicate delivery, worker that lost its claim |
 | Cancellation | queued job, and a job cancelled while FFmpeg is running |
-| Authorization | another session and an anonymous client get 404 on every job and media route; signed URLs: valid, tampered, expired, wrong file |
+| Authorization | another session and an anonymous client get 404 on every job and media route; copied source, preview and download URLs require the owner cookie |
 | Database integrity | foreign keys, ownership, CHECK constraints, unique indexes, concurrent claims and finalization |
 | Migrations | upgrade matches the models, downgrade, linear history |
 | Retention | expiry, purge order, files in use, storage failure, orphan sweep, dead-worker recovery |
@@ -381,3 +380,5 @@ compose.yaml    Redis, PostgreSQL, optional S3 store and containerised backend
 - **One processing mode is selectable.** The Studio always submits `standard`.
 - **Cancellation of a running job is cooperative** and takes about a second.
 - **Export access.** Clips up to and including 10 seconds are free. For longer clips the live API checks a session-bound wallet signature and the balance of the configured FORGE ERC-20 token. Configure the chain ID, RPC endpoint, contract address and minimum whole-token balance in `backend/.env` using the holder settings in `backend/.env.example`. Until configured, longer exports are unavailable. Browser demo runs produce no export.
+
+Guest sessions and wallet authorization are documented in [the access audit](docs/ACCESS_AUDIT.md).

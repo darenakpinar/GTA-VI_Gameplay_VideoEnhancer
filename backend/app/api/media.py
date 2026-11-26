@@ -1,46 +1,16 @@
-"""Serving private media: authorisation and HTTP range streaming.
-
-Files are never served from a public directory. Every byte goes through
-:func:`authorize_media` first, and is then streamed from storage with range
-support so a <video> element can seek.
-"""
-
 from __future__ import annotations
 
 import re
-import uuid
 from urllib.parse import quote
 
 from fastapi import Request
 from starlette.responses import Response, StreamingResponse
 
-from app.core.config import Settings
 from app.core.errors import ApiError
-from app.core.security import verify_media_signature
 from app.db.models import MediaAsset
 from app.services.storage import ObjectNotFound, Storage, StorageError
 
 _RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
-
-
-def authorize_media(
-    *,
-    settings: Settings,
-    asset: MediaAsset,
-    owner_id: uuid.UUID | None,
-    expires: int | None,
-    signature: str | None,
-) -> bool:
-    """Allow the asset's owner (session cookie), or a holder of a valid signed URL.
-
-    Signed URLs are only ever handed to the owner, in job and upload
-    responses, and expire within minutes.
-    """
-    if owner_id is not None and asset.owner_id == owner_id:
-        return True
-    if expires is not None and signature:
-        return verify_media_signature(settings.secret_key, asset.id, expires, signature)
-    return False
 
 
 def _content_disposition(disposition: str, filename: str) -> str:

@@ -68,6 +68,7 @@ export async function pairMobileWallet(
     request: async ({ method, params }) => {
       signal.throwIfAborted();
       switch (method) {
+        case "eth_accounts":
         case "eth_requestAccounts": return accounts;
         case "eth_chainId": return `0x${chainId.toString(16)}`;
         case "personal_sign":

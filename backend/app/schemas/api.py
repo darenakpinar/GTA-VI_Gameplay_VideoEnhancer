@@ -40,7 +40,7 @@ class UploadOut(ApiModel):
     expires_at: datetime
     #: False once the file has been deleted; the metadata remains for history.
     available: bool
-    #: Short-lived signed URL of the original, for preview. Null when unavailable.
+    #: Session-protected URL of the original, for preview. Null when unavailable.
     content_url: str | None
 
 

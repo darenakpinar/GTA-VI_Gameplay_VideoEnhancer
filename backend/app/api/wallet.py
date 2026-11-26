@@ -9,7 +9,7 @@ from eth_account.messages import encode_defunct
 from eth_keys.exceptions import BadSignature
 from eth_utils import to_checksum_address
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.errors import ApiError
 from app.services.holder_access import (
@@ -19,13 +19,15 @@ from app.services.holder_access import (
     require_configuration,
     verification_key,
 )
+from app.services.sessions import rotate_session
 
-from .deps import OptionalOwner, RedisDep, RequiredOwner, SettingsDep, limit
+from .deps import DbDep, OptionalOwner, RedisDep, RequiredOwner, SettingsDep, limit, session_token
 
 router = APIRouter(prefix="/wallet", tags=["holder access"])
 
 
 class WalletAddress(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     address: str = Field(pattern=r"^0x[0-9a-fA-F]{40}$")
 
 
@@ -44,11 +46,11 @@ def policy(settings: SettingsDep) -> dict:
 
 
 @router.get("/status")
-def status(response: Response, owner: OptionalOwner, redis: RedisDep, settings: SettingsDep) -> dict:
+def status(request: Request, response: Response, owner: OptionalOwner, redis: RedisDep, settings: SettingsDep) -> dict:
     """Read the current guest session's proof without creating a session."""
     response.headers["Cache-Control"] = "private, no-store"
     if owner is not None and configured(settings):
-        key = verification_key(owner)
+        key = verification_key(session_token(request), settings)
         with redis.pipeline() as pipe:
             address, ttl_ms = pipe.get(key).pttl(key).execute()
         if address and ttl_ms > 0:
@@ -58,31 +60,37 @@ def status(response: Response, owner: OptionalOwner, redis: RedisDep, settings: 
 
 @router.post("/challenge")
 def challenge(
-    body: WalletAddress, request: Request, owner: RequiredOwner, redis: RedisDep, settings: SettingsDep
+    body: WalletAddress, request: Request, owner: RequiredOwner, db: DbDep, redis: RedisDep, settings: SettingsDep
 ) -> dict:
     require_configuration(settings)
     limit(request, "wallet", str(owner), settings.job_rate_limit)
     origin = request.headers.get("origin", "")
-    if origin not in settings.cors_origin_list:
-        raise ApiError(403, "ORIGIN_INVALID", "Open FORGE to connect your wallet.")
     address = to_checksum_address(body.address)
     now = datetime.now(UTC)
+    expiry = now + timedelta(minutes=5)
     message = (
         f"{urlsplit(origin).netloc} wants you to sign in with your Ethereum account:\n{address}\n\n"
         f"Verify wallet ownership for FORGE clip exports. This signature authorizes no token transfers.\n\n"
         f"URI: {origin}\nVersion: 1\nChain ID: {settings.holder_chain_id}\nNonce: {secrets.token_hex(16)}\n"
-        f"Issued At: {now.isoformat()}\nExpiration Time: {(now + timedelta(minutes=5)).isoformat()}"
+        f"Issued At: {now.isoformat()}\nExpiration Time: {expiry.isoformat()}"
     )
-    redis.setex(f"forge:challenge:{owner}:{address}", 300, message)
+    token = rotate_session(db, owner, session_token(request))
+    key = verification_key(token, settings)
+    redis.set(f"{key}:challenge:{origin}:{address}", message, exat=expiry)
+    request.state.new_session_token = token
     return {"message": message}
 
 
 @router.post("/verify")
-def verify(body: WalletProof, request: Request, owner: RequiredOwner, redis: RedisDep, settings: SettingsDep) -> dict:
+def verify(body: WalletProof, request: Request, owner: OptionalOwner, db: DbDep, redis: RedisDep, settings: SettingsDep) -> dict:
     require_configuration(settings)
+    if owner is None:
+        raise ApiError(403, "CHALLENGE_EXPIRED", "Request a new wallet signature.")
     limit(request, "wallet", str(owner), settings.job_rate_limit)
     address = to_checksum_address(body.address)
-    message = redis.getdel(f"forge:challenge:{owner}:{address}")
+    origin = request.headers["origin"]
+    key = verification_key(session_token(request), settings)
+    message = redis.getdel(f"{key}:challenge:{origin}:{address}")
     if not message:
         raise ApiError(403, "CHALLENGE_EXPIRED", "Request a new wallet signature.")
     try:
@@ -92,5 +100,14 @@ def verify(body: WalletProof, request: Request, owner: RequiredOwner, redis: Red
     if signer != address:
         raise ApiError(403, "INVALID_SIGNATURE", "Wallet ownership could not be verified.")
     check_balance(settings, address)
-    redis.setex(verification_key(owner), VERIFICATION_TTL_SECONDS, address)
+    token = rotate_session(db, owner, session_token(request))
+    redis.setex(verification_key(token, settings), VERIFICATION_TTL_SECONDS, address)
+    request.state.new_session_token = token
     return {"verified": True, "address": address, "expiresInMs": VERIFICATION_TTL_SECONDS * 1000}
+
+
+@router.post("/disconnect")
+def disconnect(request: Request, owner: OptionalOwner, db: DbDep) -> dict:
+    if owner is not None:
+        request.state.new_session_token = rotate_session(db, owner, session_token(request))
+    return {"address": None, "expiresInMs": 0}

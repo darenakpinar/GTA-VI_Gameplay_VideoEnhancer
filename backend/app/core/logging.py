@@ -1,7 +1,7 @@
 """Structured (JSON lines) logging for the API and the worker.
 
 Log records carry identifiers and measurements, never file names, file
-contents, cookies or signed URLs.
+contents, cookies or URL query strings.
 """
 
 from __future__ import annotations

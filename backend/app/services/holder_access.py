@@ -1,20 +1,20 @@
 """Check token ownership against the configured EVM chain at job admission."""
 
 import re
-from uuid import UUID
 
 import httpx
 from redis import Redis
 
 from app.core.config import Settings
 from app.core.errors import ApiError
+from app.core.security import hash_session_token
 
 FREE_CLIP_SECONDS = 10
 VERIFICATION_TTL_SECONDS = 15 * 60
 
 
-def verification_key(owner: UUID) -> str:
-    return f"forge:holder:{owner}"
+def verification_key(token: str, settings: Settings) -> str:
+    return f"forge:holder:{hash_session_token(token)}:{settings.holder_chain_id}:{settings.holder_token_address}:{settings.holder_min_tokens}"
 
 
 def configured(settings: Settings) -> bool:
@@ -50,7 +50,7 @@ def check_balance(settings: Settings, address: str) -> None:
         return result
 
     def read(client: httpx.Client, data: str) -> int:
-        result = rpc(client, "eth_call", [{"to": contract, "data": data}, "latest"])
+        result = rpc(client, "eth_call", [{"to": contract, "data": data}, "finalized"])
         if len(result) != 66:
             raise ValueError("Invalid ERC-20 return value")
         return int(result, 16)
@@ -75,9 +75,9 @@ def check_balance(settings: Settings, address: str) -> None:
         )
 
 
-def require_holder(redis: Redis, settings: Settings, owner: UUID) -> None:
+def require_holder(redis: Redis, settings: Settings, token: str) -> None:
     require_configuration(settings)
-    address = redis.get(verification_key(owner))
+    address = redis.get(verification_key(token, settings))
     if not address:
         raise ApiError(
             403, "WALLET_REQUIRED", f"Connect and verify your wallet to export a clip over {FREE_CLIP_SECONDS} seconds."

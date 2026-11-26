@@ -6,7 +6,7 @@ import { ArrowRight, Wallet } from "lucide-react";
 import { WalletPicker } from "@/components/studio/wallet-picker";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
-import { networkName, useHolderPolicy, useHolderVerification, verifyHolder } from "@/features/enhancement/holder-access";
+import { disconnectHolder, networkName, useHolderPolicy, useHolderVerification, verifyHolder } from "@/features/enhancement/holder-access";
 import type { WalletOption } from "@/features/enhancement/browser-wallets";
 import { FREE_CLIP_SECONDS } from "@/lib/config/limits";
 
@@ -59,7 +59,7 @@ function HolderConnection({ preview }: { preview: boolean }) {
   }
 
   const connect = async ({ id, provider }: WalletOption) => {
-    if (preview) {
+    if (process.env.NODE_ENV === "development" && preview) {
       setVerification({ address: "0x1234567890abcdef1234567890abcdef12347890", expiresAt: 0 });
       setPickerOpen(false);
       return;
@@ -121,6 +121,15 @@ function HolderConnection({ preview }: { preview: boolean }) {
               {verification.address.slice(0, 6)}…{verification.address.slice(-4)}
             </span>
           </div>
+          {!preview && <Button variant="outline" onClick={async () => {
+            try {
+              await disconnectHolder();
+              setVerification(null);
+            } catch {
+              setError("Could not disconnect. Try again.");
+            }
+          }}>Disconnect wallet</Button>}
+          {error && <p role="alert">{error}</p>}
           <Button asChild>
             <Link ref={studioLink} href="/studio#gameplay-workspace">Open Studio <ArrowRight /></Link>
           </Button>

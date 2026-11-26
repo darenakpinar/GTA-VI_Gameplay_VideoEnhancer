@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import time
 import uuid
 
 from sqlalchemy import select
 
-from app.core.security import sign_media
-from app.db.models import EnhancementJob, JobEvent
+from app.db.models import JobEvent
 from app.db.session import session_scope
 from app.services.workers import WorkerRecord, publish
 
@@ -172,7 +170,7 @@ def test_other_owners_cannot_see_or_touch_a_job(env: Env, client, clips):
     assert client.get(f"/api/v1/jobs/{job_id}/download").status_code == 200
 
 
-def test_signed_media_urls(env: Env, client, clips):
+def test_private_media_urls(env: Env, client, clips):
     job_id = create_job(client, _upload_id(client, clips)).json()["id"]
     env.work()
     job = client.get(f"/api/v1/jobs/{job_id}").json()
@@ -181,21 +179,13 @@ def test_signed_media_urls(env: Env, client, clips):
     # The URL is stable across polls, so a playing <video> is not reloaded.
     assert client.get(f"/api/v1/jobs/{job_id}").json()["output"]["downloadUrl"] == download_url
 
-    # It works without the session cookie (as a <video> or a download link would use it)...
-    anonymous = env.client()
-    assert anonymous.get(download_url).status_code == 200
-    assert anonymous.get(source_url).status_code == 200
-    # ...but not if tampered with, expired, or replayed against another file.
-    assert anonymous.get(download_url[:-4] + "0000").status_code == 404
-    assert anonymous.get(download_url.split("?")[0]).status_code == 404
-
-    with session_scope(env.sessions) as session:
-        output_id = session.scalars(select(EnhancementJob)).one().output_asset_id
-    past = int(time.time()) - 10
-    expired = sign_media(env.settings.secret_key, output_id, past)
-    assert anonymous.get(f"/api/v1/jobs/{job_id}/download?exp={past}&sig={expired}").status_code == 404
-    source_signature = source_url.split("?")[1]
-    assert anonymous.get(f"/api/v1/jobs/{job_id}/download?{source_signature}").status_code == 404
+    stranger = env.client()
+    _upload_id(stranger, clips)
+    for url in (download_url, source_url, job["output"]["previewUrl"]):
+        assert client.get(url, headers={"Range": "bytes=0-3"}).status_code == 206
+        for visitor in (env.client(), stranger):
+            assert visitor.get(url).status_code == 404
+            assert visitor.head(url).status_code == 404
 
 
 def test_delete_job_removes_files_immediately(env: Env, client, clips):
@@ -212,9 +202,9 @@ def test_delete_job_removes_files_immediately(env: Env, client, clips):
     assert client.delete(f"/api/v1/jobs/{job_id}").status_code == 204
     assert client.get("/api/v1/jobs").json() == []
     assert client.get(f"/api/v1/jobs/{job_id}").status_code == 404
-    # Both files are gone from storage, and the old signed URL is dead.
+    # Both files are gone from storage, and the old media URL is dead.
     assert list(env.storage.iter_keys()) == []
-    assert env.client().get(download_url).status_code == 410
+    assert client.get(download_url).status_code == 410
     with session_scope(env.sessions) as session:
         assert session.scalars(select(JobEvent.event_type).where(JobEvent.event_type == "deleted")).one() == "deleted"
 

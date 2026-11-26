@@ -192,3 +192,16 @@ def _assert_nothing_stored(env: Env) -> None:
     assert list(env.storage.iter_keys()) == []
     incoming = env.settings.work_dir / "incoming"
     assert not incoming.exists() or list(incoming.iterdir()) == []
+
+
+def test_session_creation_waits_for_rate_limiter(env, client, clips, monkeypatch):
+    from redis.exceptions import ConnectionError
+
+    def unavailable():
+        raise ConnectionError("test outage")
+
+    monkeypatch.setattr(env.redis, "pipeline", unavailable)
+    result = upload(client, clips["valid"])
+    assert result.status_code == 503 and result.json()["code"] == "LIMITER_UNAVAILABLE"
+    assert "set-cookie" not in result.headers
+    assert client.get("/api/v1/jobs").json() == []

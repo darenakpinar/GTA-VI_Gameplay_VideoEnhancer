@@ -256,7 +256,7 @@ jobs whose heartbeat is older than `FORGE_STALE_JOB_SECONDS` and, conditional
 on the heartbeat it observed, requeues them, fails them with `WORKER_LOST` if
 no attempts remain, or cancels them if cancellation had been requested. QUEUED
 jobs whose queue message was lost (for example Redis was restarted) are sent
-again. Redis holds no state that cannot be rebuilt from the database.
+again. The queue can be rebuilt from SQL. Redis also holds ephemeral wallet challenges and proofs. Losing them requires a fresh wallet signature.
 
 ## Access control
 
@@ -264,11 +264,9 @@ Every read and write is scoped by `owner_id`, taken from the session, never
 from the request. A job or upload that belongs to someone else returns the same
 404 as one that does not exist, so identifiers cannot be probed.
 
-Media is served only through the API. A request is allowed if it carries the
-owner's session cookie, or a signed URL: an HMAC over the asset id and an
-expiry, issued only inside the owner's own job and upload responses and valid
-for 15 to 30 minutes. This is the same model as an S3 presigned URL and exists
-because `<video>` and download links cannot send custom headers.
+Media is served through the API to the authenticated owner. Media URLs use the
+same guest cookie as the Dashboard, including for video range requests. Serve
+the frontend and API on the same site.
 
 ## Retention and deletion
 

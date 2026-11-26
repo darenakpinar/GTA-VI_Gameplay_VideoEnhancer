@@ -1,5 +1,8 @@
 # FORGE backend audit, 21 November 2026
 
+The later [guest and holder access audit](ACCESS_AUDIT.md) supersedes the media authorization and wallet details in this earlier review.
+
+
 ## Phase 1 baseline
 
 This audit includes the uncommitted gameplay pipeline and Model Lab on the phase-2-backend checkout. The earlier architecture overview describes the CPU-only release in several places.

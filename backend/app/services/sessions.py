@@ -1,11 +1,7 @@
-"""Guest sessions: the only form of authentication in this phase.
+"""Guest credentials and ownership of private jobs and assets.
 
-A session is a random token in an HttpOnly cookie. The database stores the
-token's SHA-256 digest and maps it to an ``owners`` row. Every asset and job
-query is filtered by that owner id.
-
-When accounts arrive, a signed-in user resolves to an ``owners`` row the same
-way, so nothing downstream of ``resolve_owner`` changes.
+Wallet verification can rotate the browser credential while retaining the
+same owner. Wallet addresses are never used to look up job history.
 """
 
 from __future__ import annotations
@@ -16,6 +12,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.core.errors import ApiError
 from app.core.security import hash_session_token, looks_like_session_token, new_session_token
 from app.db.base import utcnow
 from app.db.models import GuestSession, Owner, OwnerKind
@@ -74,3 +71,17 @@ def resolve_owner(session: Session, token: str | None, now: datetime | None = No
     if now - row.last_seen_at > _LAST_SEEN_RESOLUTION:
         session.execute(update(GuestSession).where(GuestSession.id == row.id).values(last_seen_at=now))
     return row.owner_id
+
+
+def rotate_session(db: Session, owner: uuid.UUID, token: str) -> str:
+    """Replace the credential atomically, retaining ownership and the original expiry."""
+    replacement = new_session_token()
+    changed = db.execute(update(GuestSession).where(
+        GuestSession.owner_id == owner,
+        GuestSession.token_hash == hash_session_token(token),
+        GuestSession.revoked_at.is_(None),
+        GuestSession.expires_at > utcnow(),
+    ).values(token_hash=hash_session_token(replacement)))
+    if changed.rowcount != 1:
+        raise ApiError(403, "SESSION_CHANGED", "Your browser session changed. Please try again.")
+    return replacement

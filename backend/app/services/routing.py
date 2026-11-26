@@ -17,7 +17,7 @@ from app.services.workers import gameplay_inputs, online_workers
 
 
 def admission_policy(
-    body: JobCreate, engines: dict[str, EnhancementEngine], redis: Redis, settings: Settings
+    body: JobCreate, engines: dict[str, EnhancementEngine], redis: Redis, settings: Settings, session_token: str
 ) -> tuple[EngineInfo, Callable[[MediaAsset], None]]:
     engine = engines.get(body.mode)
     if engine is None:
@@ -43,7 +43,7 @@ def admission_policy(
         except ValidationFailure as exc:
             raise ApiError(exc.status_code, exc.code, exc.message, details=exc.details) from exc
         if asset.duration_seconds > FREE_CLIP_SECONDS:
-            require_holder(redis, settings, asset.owner_id)
+            require_holder(redis, settings, session_token)
         if info.id != GAMEPLAY_ID:
             if info.requires_gpu and not any(info.id in worker.engines for worker in workers):
                 raise ApiError(409, "ENGINE_UNAVAILABLE", "No worker for this processing mode is online.")

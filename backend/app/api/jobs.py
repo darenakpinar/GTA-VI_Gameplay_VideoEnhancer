@@ -22,8 +22,19 @@ from app.services.queue import QueueUnavailable, discard_message, enqueue_job
 from app.services.retention import purge_assets
 from app.services.routing import admission_policy
 
-from .deps import DbDep, EnginesDep, FactoryDep, OptionalOwner, RedisDep, RequiredOwner, SettingsDep, StorageDep, limit
-from .media import authorize_media, media_response
+from .deps import (
+    DbDep,
+    EnginesDep,
+    FactoryDep,
+    OptionalOwner,
+    RedisDep,
+    RequiredOwner,
+    SettingsDep,
+    StorageDep,
+    limit,
+    session_token,
+)
+from .media import media_response
 from .serializers import job_out
 
 logger = logging.getLogger("forge.jobs.api")
@@ -69,7 +80,7 @@ def create_job(
     if idempotency_key is not None and not _IDEMPOTENCY_KEY.fullmatch(idempotency_key):
         raise ApiError(422, "INVALID_REQUEST", "Idempotency-Key must be 8-128 characters: letters, digits, . _ : -")
 
-    info, validate_asset = admission_policy(body, engines, redis, settings)
+    info, validate_asset = admission_policy(body, engines, redis, settings, session_token(request))
 
     try:
         job, created = job_service.create_job(
@@ -192,25 +203,21 @@ def download_result(
     job_id: uuid.UUID,
     owner_id: OptionalOwner,
     db: DbDep,
-    settings: SettingsDep,
     storage: StorageDep,
-    exp: Annotated[int | None, Query()] = None,
-    sig: Annotated[str | None, Query(max_length=128)] = None,
     disposition: Annotated[Literal["inline", "attachment"], Query()] = "attachment",
 ) -> Response:
     """Stream the enhanced video. Only exists for jobs that completed and passed verification."""
-    job = db.scalars(select(EnhancementJob).where(EnhancementJob.id == job_id)).first()
+    job = db.scalars(select(EnhancementJob).where(EnhancementJob.id == job_id, EnhancementJob.owner_id == owner_id)).first()
     if job is None:
         raise not_found("job")
 
     asset = job.output_asset
     if asset is None:
-        # No output to sign for, so only the owner's session can see this job at all.
-        if owner_id is None or job.owner_id != owner_id or job.deleted_at is not None:
+        if job.deleted_at is not None:
             raise not_found("job")
         raise ApiError(409, "JOB_NOT_COMPLETED", "This job has not produced a video.")
 
-    if not authorize_media(settings=settings, asset=asset, owner_id=owner_id, expires=exp, signature=sig):
+    if asset.owner_id != owner_id:
         raise not_found("job")
     if job.deleted_at is not None or not asset.is_available:
         raise ApiError(410, "FILE_EXPIRED", "This video has been deleted.")

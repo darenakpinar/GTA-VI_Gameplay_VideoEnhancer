@@ -36,10 +36,15 @@ export const API_BASE_URL: string | null = process.env.NEXT_PUBLIC_FORGE_API_URL
 /** Use the page's loopback host in development so the guest cookie stays same-site. */
 export function browserApiUrl(): string | null {
   if (!API_BASE_URL || typeof window === "undefined") return API_BASE_URL;
-  const url = new URL(API_BASE_URL, window.location.origin);
+  return normalizeLoopbackUrl(API_BASE_URL).replace(/\/+$/, "");
+}
+
+export function normalizeLoopbackUrl(value: string): string {
+  if (typeof window === "undefined") return value;
+  const url = new URL(value, window.location.origin);
   const loopback = ["localhost", "127.0.0.1"];
   if (loopback.includes(url.hostname) && loopback.includes(window.location.hostname)) {
     url.hostname = window.location.hostname;
   }
-  return url.href.replace(/\/+$/, "");
+  return url.href;
 }

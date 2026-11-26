@@ -13,7 +13,7 @@ Standard Enhancement runs conventional FFmpeg filters. Gameplay processing uses 
 
 ```text
  Browser (Next.js, src/)
-    │  HTTPS + guest-session cookie            signed, expiring media URLs
+    │  HTTPS + guest-session cookie            private media URLs
     v                                                    ^
  ┌─────────────────────────────── FastAPI (backend/app) ─┴───────────────┐
  │  /api/v1/uploads   stream to disk, FFprobe, validate, store           │
@@ -96,7 +96,7 @@ backend/
     main.py             Application factory: middleware, CORS, routers.
     api/                HTTP layer. uploads, jobs, health; deps (session, owner),
                         media (authorisation + range streaming), serializers.
-    core/               config (FORGE_* settings), security (tokens, signed URLs,
+    core/               config (FORGE_* settings), security (tokens,
                         file names), errors (one error shape), logging (JSON).
     db/                 models (the schema), base (types), session (engine).
     schemas/            Pydantic request/response models. camelCase on the wire.
@@ -290,7 +290,7 @@ on return. The code relies on this deliberately:
 ## `VideoComparison`
 
 `components/video/video-comparison.tsx` takes two `{ src, label?, poster? }` sources
-and renders both in one transport. For a real job these are the signed URLs of
+and renders both in one transport. For a real job these are the session-protected URLs of
 the stored original and the stored output (`EnhancementResult.originalUrl` /
 `outputUrl`), streamed from the API with HTTP range requests so seeking works.
 
@@ -340,11 +340,11 @@ rules out hiding it.
 | --- | --- | --- |
 | `POST` | `/uploads` | Upload one MP4 (`multipart/form-data`, field `file`) |
 | `GET` | `/uploads`, `/uploads/{id}` | The caller's uploads |
-| `GET` | `/uploads/{id}/content` | Stream the original (owner or signed URL) |
+| `GET` | `/uploads/{id}/content` | Stream the original (owner cookie) |
 | `POST` | `/jobs` | Create a job: `{ uploadId, preset, upscaleFactor, mode }` |
 | `GET` | `/jobs`, `/jobs/{id}` | History and status |
 | `POST` | `/jobs/{id}/cancel` | Cancel |
-| `GET` | `/jobs/{id}/download` | Stream the output (owner or signed URL) |
+| `GET` | `/jobs/{id}/download` | Stream the output (owner cookie) |
 | `DELETE` | `/jobs/{id}` | Remove a finished job and delete its files |
 | `GET` | `/engines` | Processing modes and availability |
 | `GET` | `/health`, `/health/live` | Readiness and liveness |
@@ -375,8 +375,8 @@ There are no accounts yet. The first upload starts a **guest session**: a random
 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie, stored as a SHA-256 hash.
 Every query is scoped to the session's owner; someone else's job is a 404.
 Anonymous reads create nothing. Media is served only through the API, to the
-owner's cookie or to a short-lived signed URL issued in the owner's own
-responses. CORS allows only the configured origins. Uploads, job creation and
+owner's cookie. Browser writes require an allowed Origin. The wallet session upgrade and
+cloud processing policy are described in [the access audit](docs/ACCESS_AUDIT.md). Uploads, job creation and
 session creation are rate limited, and each owner has a cap on unfinished jobs
 and on stored bytes.
 
@@ -466,8 +466,7 @@ sharing only a bucket.
 - `GET /api/v1/health`: database, queue, storage and FFprobe checks, queue depth,
   and online workers with their engines and GPUs. `degraded` means work is
   accepted but nothing will process it.
-- Logs are JSON lines with identifiers and measurements: no file names, cookies
-  or signed URLs. The access log records the path without its query string.
+- Logs are JSON lines with identifiers and measurements: no file names or cookies. The access log records the path without its query string.
 - `job_events` records each transition with attempt and worker. A completed job
   records queue wait, processing time, input duration and output size, which is
   what a cost-per-minute calculation needs.

@@ -239,6 +239,7 @@ test("the server enforces the rules even when the browser's checks are bypassed"
   await page.goto("/studio");
   // Post straight to the API, as a client that skipped the Studio's validation would.
   const response = await page.context().request.post(`${API_URL}/api/v1/uploads`, {
+    headers: { Origin: new URL(page.url()).origin },
     multipart: { file: { name: "pretend-h264.mp4", mimeType: "video/mp4", buffer: (await import("node:fs")).readFileSync(clip("hevc")) } },
   });
   expect(response.status()).toBe(422);
@@ -267,7 +268,7 @@ test("one visitor's videos are invisible to another", async ({ page, browser }) 
   await expect(page.getByTestId("result-panel")).toBeVisible({ timeout: 60_000 });
   const [job] = await jobsFromApi(page);
 
-  const stranger = await browser.newContext();
+  const stranger = await browser.newContext({ extraHTTPHeaders: { Origin: new URL(page.url()).origin } });
   try {
     const other = await stranger.newPage();
     await other.goto("/dashboard");

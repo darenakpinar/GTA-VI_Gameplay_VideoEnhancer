@@ -1,14 +1,11 @@
-"""Session tokens, signed media URLs and file-name sanitising."""
+"""Session tokens and file-name sanitising."""
 
 from __future__ import annotations
 
 import hashlib
-import hmac
 import re
 import secrets
-import time
 import unicodedata
-import uuid
 
 SESSION_TOKEN_BYTES = 32
 
@@ -24,40 +21,6 @@ def hash_session_token(token: str) -> str:
 
 def looks_like_session_token(token: str) -> bool:
     return 32 <= len(token) <= 128 and re.fullmatch(r"[A-Za-z0-9_-]+", token) is not None
-
-
-# --- Signed media URLs ------------------------------------------------------
-#
-# A <video> element and a download link cannot attach custom headers, and a
-# cross-site deployment may not send the session cookie with them. Media URLs
-# therefore carry a short-lived HMAC signature, the same model as an S3
-# presigned URL. They are only ever issued to the asset's owner.
-
-
-def media_url_expiry(ttl_seconds: int, now: float | None = None) -> int:
-    """Expiry rounded to the TTL window.
-
-    Rounding keeps the URL identical across polls inside one window, so a
-    playing <video> is not reloaded every time the job is refreshed. The URL
-    stays valid for between one and two TTLs.
-    """
-    now = time.time() if now is None else now
-    return (int(now // ttl_seconds) + 2) * ttl_seconds
-
-
-def sign_media(secret_key: str, asset_id: uuid.UUID, expires_at: int) -> str:
-    message = f"media:{asset_id.hex}:{expires_at}".encode()
-    return hmac.new(secret_key.encode("utf-8"), message, hashlib.sha256).hexdigest()
-
-
-def verify_media_signature(
-    secret_key: str, asset_id: uuid.UUID, expires_at: int, signature: str, now: float | None = None
-) -> bool:
-    now = time.time() if now is None else now
-    if expires_at < now:
-        return False
-    expected = sign_media(secret_key, asset_id, expires_at)
-    return hmac.compare_digest(expected, signature)
 
 
 # --- File names --------------------------------------------------------------

@@ -17,8 +17,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 VAR_DIR = BACKEND_DIR / "var"
 
-_INSECURE_SECRET = "dev-only-secret-change-me"  # noqa: S105 - placeholder, rejected in production
-
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -30,10 +28,6 @@ class Settings(BaseSettings):
 
     environment: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
-
-    # --- Secrets -----------------------------------------------------------
-    # Signs media URLs. Must be overridden outside development.
-    secret_key: str = _INSECURE_SECRET
 
     # --- Infrastructure ----------------------------------------------------
     # SQLite is the zero-setup default; PostgreSQL is the supported production
@@ -50,8 +44,7 @@ class Settings(BaseSettings):
 
     session_cookie_name: str = "forge_session"
     session_cookie_secure: bool = False
-    session_ttl_days: int = 30
-    media_url_ttl_seconds: int = 900
+    session_ttl_days: int = Field(default=30, gt=0)
 
     # --- Storage -----------------------------------------------------------
     storage_backend: Literal["local", "s3"] = "local"
@@ -117,10 +110,12 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _check_production(self) -> Settings:
         if self.environment == "production":
-            if self.secret_key == _INSECURE_SECRET or len(self.secret_key) < 32:
-                raise ValueError("FORGE_SECRET_KEY must be set to a random value of 32+ characters in production")
             if not self.session_cookie_secure:
                 raise ValueError("FORGE_SESSION_COOKIE_SECURE must be true in production")
+            if self.holder_rpc_url and not self.holder_rpc_url.startswith("https://"):
+                raise ValueError("FORGE_HOLDER_RPC_URL requires HTTPS in production")
+            if not self.cors_origin_list or any(not origin.startswith("https://") for origin in self.cors_origin_list):
+                raise ValueError("FORGE_CORS_ORIGINS requires explicit HTTPS origins in production")
         if self.storage_backend == "s3" and not self.s3_bucket:
             raise ValueError("FORGE_S3_BUCKET is required when FORGE_STORAGE_BACKEND=s3")
         return self

@@ -98,3 +98,9 @@ RedisDep = Annotated[Redis, Depends(get_redis)]
 EnginesDep = Annotated[dict[str, EnhancementEngine], Depends(get_engines)]
 OptionalOwner = Annotated[uuid.UUID | None, Depends(optional_owner)]
 RequiredOwner = Annotated[uuid.UUID, Depends(require_owner)]
+
+
+def session_token(request: Request) -> str:
+    return getattr(request.state, "new_session_token", None) or request.cookies.get(
+        request.app.state.settings.session_cookie_name, ""
+    )

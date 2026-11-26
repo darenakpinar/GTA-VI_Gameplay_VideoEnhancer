@@ -27,7 +27,7 @@ from app.services.upload_stream import receive_upload
 from app.services.validation import ValidationFailure, validate_media
 
 from .deps import DbDep, FactoryDep, OptionalOwner, RequiredOwner, SettingsDep, StorageDep, client_ip, limit
-from .media import authorize_media, media_response
+from .media import media_response
 from .serializers import upload_out
 
 logger = logging.getLogger("forge.uploads")
@@ -186,20 +186,10 @@ def get_upload_content(
     upload_id: uuid.UUID,
     owner_id: OptionalOwner,
     db: DbDep,
-    settings: SettingsDep,
     storage: StorageDep,
-    exp: Annotated[int | None, Query()] = None,
-    sig: Annotated[str | None, Query(max_length=128)] = None,
     disposition: Annotated[Literal["inline", "attachment"], Query()] = "inline",
 ) -> Response:
-    """Stream the original video to its owner (session cookie or signed URL)."""
-    asset = db.scalars(
-        select(MediaAsset).where(MediaAsset.id == upload_id, MediaAsset.kind == AssetKind.ORIGINAL.value)
-    ).first()
-    if asset is None or not authorize_media(
-        settings=settings, asset=asset, owner_id=owner_id, expires=exp, signature=sig
-    ):
-        raise not_found("upload")
+    asset = _owned_upload(db, owner_id, upload_id)
     if not asset.is_available:
         raise ApiError(410, "FILE_EXPIRED", "This file has been deleted.")
     return media_response(request, storage, asset, disposition=disposition)

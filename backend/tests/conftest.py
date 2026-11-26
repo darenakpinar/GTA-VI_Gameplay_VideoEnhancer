@@ -100,7 +100,7 @@ class Env:
 
     def client(self) -> TestClient:
         """A new browser: its own cookie jar, so its own guest session."""
-        return TestClient(self.app, base_url="http://localhost:8000")
+        return TestClient(self.app, base_url="http://localhost:8000", headers={"Origin": "http://localhost:3000"})
 
     def work(self) -> None:
         """Run every queued job to completion, as a worker would."""

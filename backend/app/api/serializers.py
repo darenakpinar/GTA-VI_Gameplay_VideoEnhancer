@@ -1,11 +1,8 @@
-"""Database rows -> API models, including signed media URLs."""
+"""Database rows -> API models, including private media URLs."""
 
 from __future__ import annotations
 
-import uuid
-
 from app.core.config import Settings
-from app.core.security import media_url_expiry, sign_media
 from app.db.models import TERMINAL_STATUSES, EnhancementJob, JobStatus, MediaAsset
 from app.processing.base import EnhancementEngine, QualifiedInput, StageSpec
 from app.schemas.api import (
@@ -20,12 +17,6 @@ from app.schemas.api import (
     StageOut,
     UploadOut,
 )
-
-
-def _signed(settings: Settings, path: str, asset_id: uuid.UUID, **params: str) -> str:
-    expires = media_url_expiry(settings.media_url_ttl_seconds)
-    query = "&".join([f"exp={expires}", f"sig={sign_media(settings.secret_key, asset_id, expires)}", *(f"{k}={v}" for k, v in params.items())])
-    return f"{settings.public_api_url.rstrip('/')}/api/v1{path}?{query}"
 
 
 def _audio(asset: MediaAsset) -> AudioOut | None:
@@ -49,7 +40,7 @@ def upload_out(asset: MediaAsset, settings: Settings) -> UploadOut:
         created_at=asset.created_at,
         expires_at=asset.expires_at,
         available=available,
-        content_url=_signed(settings, f"/uploads/{asset.id}/content", asset.id) if available else None,
+        content_url=f"{settings.public_api_url.rstrip('/')}/api/v1/uploads/{asset.id}/content" if available else None,
     )
 
 
@@ -93,7 +84,7 @@ def job_out(
     produced = job.output_asset
     if status is JobStatus.COMPLETED and produced is not None:
         available = produced.is_available
-        path = f"/jobs/{job.id}/download"
+        path = f"{settings.public_api_url.rstrip('/')}/api/v1/jobs/{job.id}/download"
         output = OutputOut(
             filename=produced.display_name,
             size_bytes=produced.size_bytes,
@@ -106,8 +97,8 @@ def job_out(
             created_at=produced.created_at,
             expires_at=produced.expires_at,
             available=available,
-            preview_url=_signed(settings, path, produced.id, disposition="inline") if available else None,
-            download_url=_signed(settings, path, produced.id) if available else None,
+            preview_url=f"{path}?disposition=inline" if available else None,
+            download_url=path if available else None,
         )
 
     error: JobErrorOut | None = None
