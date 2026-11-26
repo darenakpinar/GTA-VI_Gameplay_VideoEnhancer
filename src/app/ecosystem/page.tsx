@@ -1,238 +1,256 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
+  BadgeCheck,
+  Bot,
   Check,
-  CircleDashed,
-  Code,
+  Cloud,
+  Cpu,
+  Expand,
   Film,
-  Image as ImageIcon,
+  LayoutDashboard,
   Minus,
-  Server,
-  Store,
-  Users,
-  Workflow,
+  MonitorPlay,
+  Wallet,
 } from "lucide-react";
 import { Reveal } from "@/components/layout/reveal";
 import { PageHero, SectionHeader } from "@/components/layout/section";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
-import { FREE_CLIP_SECONDS } from "@/lib/config/limits";
-import { API_BASE_URL } from "@/lib/config/site";
+import { FREE_CLIP_SECONDS, UPLOAD_LIMITS } from "@/lib/config/limits";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "Ecosystem",
   description:
-    "The FORGE roadmap: ClipRescue today, further AI media products later, and a planned $FORGE token to support them.",
+    "Gameplay Studio, hybrid GPU rendering and Model Lab are live. $FORGE, the last piece of the FORGE ecosystem, is launching soon.",
 };
 
 type Tone = React.ComponentProps<typeof StatusPill>["tone"];
 
-const VISION: { icon: typeof Film; title: string; body: string; status: string; tone: Tone }[] = [
+/* What is live today — every item below exists in the product (Gameplay Studio, browser + cloud GPU rendering,
+   verified exports, Dashboard, Model Lab, wallet holder access). Only the token itself is not launched. */
+const LIVE_TODAY: {
+  icon: typeof Film;
+  title: string;
+  body: string;
+  status: string;
+  tone: Tone;
+  wide?: boolean;
+  /** Spans the whole last row (the one item that waits on the token). */
+  full?: boolean;
+}[] = [
   {
     icon: Film,
-    title: "AI video enhancement",
-    body: "ClipRescue: upscaling, denoising, artifact reduction and detail restoration for short clips.",
-    status: "In development",
-    tone: "blue",
+    title: "Gameplay Studio",
+    body: "AI frame interpolation doubles a 30 FPS capture to an exact 60 FPS, with the source audio kept. Drop in a clip, render, compare and download.",
+    status: "Live",
+    tone: "green",
+    wide: true,
   },
   {
-    icon: ImageIcon,
-    title: "AI image restoration",
-    body: "Applying the same restoration approach to still images.",
-    status: "Exploring",
-    tone: "neutral",
+    icon: Expand,
+    title: "GPU upscale to 4K",
+    body: "720p and 1080p captures export at the original size, 2560 × 1440 or 3840 × 2160 in the same render.",
+    status: "Live",
+    tone: "green",
   },
   {
-    icon: Code,
-    title: "Media-processing APIs",
-    body: "Programmatic access so other products can submit enhancement jobs.",
+    icon: Cpu,
+    title: "Hybrid GPU rendering",
+    body: `Render free on your own graphics card in Chrome or Edge, up to ${UPLOAD_LIMITS.maxDurationSeconds} seconds, without the clip leaving your device. Or send it to FORGE cloud GPU workers.`,
+    status: "Live",
+    tone: "green",
+  },
+  {
+    icon: BadgeCheck,
+    title: "Verified exports",
+    body: "Every export is checked for frame count, timing, dimensions and audio before it can be downloaded.",
+    status: "Live",
+    tone: "green",
+  },
+  {
+    icon: LayoutDashboard,
+    title: "Dashboard",
+    body: "Follow cloud jobs as they move through the queue, cancel them, compare results and download while files are kept.",
+    status: "Live",
+    tone: "green",
+  },
+  {
+    icon: Bot,
+    title: "Model Lab",
+    body: "A live 3D world of AI agents that refine, train, evaluate and upscale, with real worker status from the backend.",
+    status: "Live",
+    tone: "green",
+  },
+  {
+    icon: Wallet,
+    title: "Holder access",
+    body: `Wallet signature plus a read-only balance check unlocks cloud exports longer than ${FREE_CLIP_SECONDS} seconds. Built and tested; it switches on with $FORGE.`,
+    status: "Ready at launch",
+    tone: "amber",
+    full: true,
+  },
+];
+
+const UTILITY: { title: string; body: string; status: string; tone: Tone }[] = [
+  {
+    title: "Longer clip exports",
+    body: `Holders with the minimum balance export cloud clips longer than ${FREE_CLIP_SECONDS} seconds. This is already built into Gameplay Studio.`,
+    status: "Ready at launch",
+    tone: "amber",
+  },
+  {
+    title: "Premium ecosystem features",
+    body: "Access to eligible premium features across FORGE products as they ship.",
     status: "Planned",
-    tone: "cyan",
-  },
-  {
-    icon: Workflow,
-    title: "Creator-made workflows",
-    body: "Reusable enhancement recipes tuned by creators for specific kinds of footage.",
-    status: "Exploring",
     tone: "neutral",
   },
   {
-    icon: Store,
-    title: "Enhancement marketplace",
-    body: "A place to publish and discover enhancement tools and workflows.",
-    status: "Exploring",
-    tone: "neutral",
-  },
-  {
-    icon: Server,
-    title: "Additional GPU infrastructure",
-    body: "More dedicated capacity as demand grows beyond the first two servers.",
+    title: "Settling GPU work",
+    body: "A shared unit for paying for cloud GPU rendering and, later, approved third-party GPU capacity.",
     status: "Planned",
-    tone: "cyan",
+    tone: "neutral",
   },
   {
-    icon: Users,
-    title: "Community GPU workers",
-    body: "Potentially allowing vetted third-party operators to contribute processing capacity.",
-    status: "Under consideration",
+    title: "Creator workflows",
+    body: "Rewarding creators who publish enhancement recipes for specific kinds of gameplay footage.",
+    status: "Exploring",
     tone: "neutral",
   },
 ];
 
-const UTILITY = [
-  {
-    title: "Longer clip exports",
-    body: `A verified wallet holding the minimum FORGE balance qualifies for exports longer than ${FREE_CLIP_SECONDS} seconds.`,
-  },
-  {
-    title: "Premium ecosystem features",
-    body: "Access to eligible premium features across FORGE products.",
-  },
-  {
-    title: "Paying creators",
-    body: "Compensating creators for specialised enhancement workflows.",
-  },
-  {
-    title: "Supporting a marketplace",
-    body: "A shared unit of account for a future marketplace of enhancement tools.",
-  },
-  {
-    title: "Settling GPU work",
-    body: "Settling approved processing work if third-party GPU operators are introduced.",
-  },
-] as const;
-
-const NOT_TODAY = [
-  "No token has been issued, and there is no sale, presale or airdrop.",
-  "Holder access uses a wallet signature and a read-only balance check.",
-  "There is no price, supply, market cap or holder data, because none exists.",
+const CLEAR = [
+  "No token has been issued yet, and there is no sale, presale or airdrop running.",
+  "The official contract address will only be published on the FORGE website and official X account. Ignore anything else.",
+  "There is no price, supply or market data, because the token does not exist yet.",
   "$FORGE is not an investment product. We make no promise of appreciation or returns.",
 ] as const;
 
-/** True when a processing backend is configured; false in demo mode. Known at build time. */
-const LIVE = API_BASE_URL !== null;
-
-const TODAY = LIVE
-  ? ([
-      "ClipRescue Studio with upload, server-side validation and metadata inspection",
-      "Standard Enhancement: conventional FFmpeg noise reduction and 2× scaling (not AI)",
-      "A job queue with real status, cancellation and verified outputs",
-      "A before/after comparison player for your own original and result",
-      "A dashboard of your jobs, with downloads while files are kept",
-    ] as const)
-  : ([
-      "ClipRescue Studio with local upload, validation and metadata inspection",
-      "Enhancement presets and output-size calculation",
-      "A simulated, clearly labeled processing walkthrough",
-      "A before/after comparison player with an illustrative sample",
-      "A dashboard of your local demo runs",
-    ] as const);
-
-const LATER = [
-  "Real AI enhancement on dedicated GPU servers",
-  "Wallet-based holder access for longer exports",
-  "A public API for media processing",
-  "Additional products beyond video",
-  "$FORGE and any token-based functionality",
-] as const;
-
-const PHASES = [
+const PHASES: { label: string; title: string; body: string; status: string; tone: Tone }[] = [
   {
     label: "Phase 1",
     title: "Product foundation",
-    body: "The ClipRescue interface, design system and backend contracts, running in demo mode.",
-    status: LIVE ? "Done" : "Current",
-    tone: (LIVE ? "green" : "blue") as Tone,
+    body: "Gameplay Studio, the design system and the backend contracts.",
+    status: "Done",
+    tone: "green",
   },
   {
     label: "Phase 2",
     title: "GPU enhancement backend",
-    body: LIVE
-      ? "The processing backend is connected: uploads, a job queue and conventional FFmpeg processing work today. Restoration models on FORGE-owned GPU servers are the remaining step."
-      : "Restoration models running on FORGE-owned GPU servers, connected to the Studio.",
-    status: LIVE ? "In progress" : "Next",
-    tone: "cyan" as Tone,
+    body: "Cloud GPU workers for AI frame interpolation and 4K upscaling, with verified exports.",
+    status: "Done",
+    tone: "green",
   },
   {
     label: "Phase 3",
-    title: "Accounts, pricing and API",
-    body: "Wallet verification for longer exports and programmatic access.",
-    status: "Planned",
-    tone: "neutral" as Tone,
+    title: "Hybrid GPU and holder access",
+    body: "Rendering on your own GPU in the browser, Model Lab, and wallet-based holder access.",
+    status: "Done",
+    tone: "green",
+  },
+  {
+    label: "Phase 4",
+    title: "$FORGE launch",
+    body: "The token goes live and holder access switches on, subject to legal and regulatory review.",
+    status: "Next",
+    tone: "amber",
   },
   {
     label: "Later",
-    title: "Ecosystem and $FORGE",
-    body: "Further products and token design, subject to legal and regulatory review.",
-    status: "Planned",
-    tone: "neutral" as Tone,
+    title: "Ecosystem expansion",
+    body: "Media-processing APIs, image restoration, a workflow marketplace and community GPU capacity.",
+    status: "Exploring",
+    tone: "neutral",
   },
 ];
+
+/** Small labelled node used in the "how it fits together" diagram. */
+function Node({ icon: Icon, title, detail, accent }: { icon: typeof Film; title: string; detail: string; accent?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-3 rounded-2xl border bg-background px-4 py-3.5",
+        accent ? "border-primary/45 shadow-[0_0_32px_rgb(213_180_255/0.14)]" : "border-border",
+      )}
+    >
+      <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-tint bg-card text-primary">
+        <Icon className="size-[1.15rem]" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-foreground">{title}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{detail}</p>
+      </div>
+    </div>
+  );
+}
+
+function Connector() {
+  return (
+    <div aria-hidden className="flex items-center justify-center py-1 lg:py-0">
+      <span className="h-8 w-px bg-gradient-to-b from-primary/60 to-cyan/40 lg:h-px lg:w-10 lg:bg-gradient-to-r" />
+    </div>
+  );
+}
 
 export default function EcosystemPage() {
   return (
     <>
       <PageHero
         eyebrow="Ecosystem"
-        title="A technology ecosystem that starts with one product."
-        description="FORGE is the parent brand. ClipRescue is its first product. $FORGE is a planned token intended to support the products that follow."
+        title="One ecosystem for GTA VI creators."
+        description="Gameplay Studio, hybrid GPU rendering and Model Lab are live today. $FORGE is the last piece, and everything it connects to is already built."
       >
         <div className="flex flex-wrap gap-2">
-          <StatusPill tone="blue" dot>
-            ClipRescue · Phase 1 preview
+          <StatusPill tone="green" dot>
+            Gameplay Studio · Live
+          </StatusPill>
+          <StatusPill tone="green" dot>
+            Hybrid GPU · Live
           </StatusPill>
           <StatusPill tone="amber" dot>
-            $FORGE · Planned / Coming soon
+            $FORGE · Launching soon
           </StatusPill>
         </div>
       </PageHero>
 
-      {/* Today vs later */}
-      <section aria-labelledby="status-heading" className="container-page">
-        <h2 id="status-heading" className="sr-only">
-          What exists today and what is planned
-        </h2>
-        <div className="grid gap-5 md:grid-cols-2">
-          <Reveal className="surface p-7">
-            <StatusPill tone="green" dot>
-              Available today
-            </StatusPill>
-            <ul className="mt-5 flex flex-col gap-3">
-              {TODAY.map((item) => (
-                <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
-                  <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </Reveal>
-          <Reveal delay={0.08} className="surface p-7">
-            <StatusPill tone="neutral" dot>
-              Not built yet
-            </StatusPill>
-            <ul className="mt-5 flex flex-col gap-3">
-              {LATER.map((item) => (
-                <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
-                  <CircleDashed aria-hidden className="mt-0.5 size-4 shrink-0 text-slate-400" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </Reveal>
+      {/* Live today */}
+      <section aria-labelledby="live-heading" className="container-page">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <h2 id="live-heading" className="text-2xl font-semibold tracking-[-0.02em] text-foreground sm:text-3xl">
+            Live today
+          </h2>
+          <p className="text-sm text-muted-foreground">Everything except the token launch.</p>
         </div>
-      </section>
-
-      {/* Long-term vision */}
-      <section className="container-page py-20 sm:py-24">
-        <SectionHeader
-          eyebrow="Long-term vision"
-          title="Where FORGE may expand"
-          description="These are directions we are considering, not commitments. Each one depends on ClipRescue working well first."
-        />
-        <ul className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {VISION.map((item, index) => (
-            <Reveal as="li" key={item.title} delay={(index % 3) * 0.06} className="surface flex flex-col p-6">
+        <ul className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {LIVE_TODAY.map((item, index) => (
+            <Reveal
+              as="li"
+              key={item.title}
+              delay={(index % 3) * 0.06}
+              className={cn(
+                "surface group/live relative flex flex-col overflow-hidden p-6 transition-[border-color,transform] duration-300 hover:-translate-y-0.5 hover:border-primary/35",
+                item.wide && "sm:col-span-2 lg:row-span-2",
+                item.full && "border-dashed sm:col-span-2 lg:col-span-3",
+              )}
+            >
+              {item.wide && (
+                <div className="relative -mx-6 -mt-6 mb-6 aspect-[16/8] overflow-hidden border-b border-border-tint">
+                  <Image
+                    src="/gameplay/after-midnight.webp"
+                    alt="A GTA-style night street rendered at 60 FPS in Gameplay Studio"
+                    fill
+                    sizes="(min-width: 1024px) 66vw, 100vw"
+                    className="object-cover transition-transform duration-700 group-hover/live:scale-[1.03]"
+                  />
+                  <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-card via-card/10 to-transparent" />
+                  <span className="absolute bottom-4 left-5 rounded-full bg-black/55 px-3 py-1 font-mono text-[0.68rem] tracking-[0.12em] text-white uppercase backdrop-blur-sm">
+                    30 FPS → 60 FPS · up to 4K
+                  </span>
+                </div>
+              )}
               <div className="flex items-start justify-between gap-3">
                 <span
                   aria-hidden
@@ -240,13 +258,66 @@ export default function EcosystemPage() {
                 >
                   <item.icon className="size-5" />
                 </span>
-                <StatusPill tone={item.tone}>{item.status}</StatusPill>
+                <StatusPill tone={item.tone} dot={item.tone === "green"}>
+                  {item.status}
+                </StatusPill>
               </div>
-              <h3 className="mt-5 text-base font-semibold text-foreground">{item.title}</h3>
+              <h3 className={cn("mt-5 font-semibold text-foreground", item.wide ? "text-xl" : "text-base")}>{item.title}</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{item.body}</p>
+              {item.wide && (
+                <div className="mt-auto pt-6">
+                  <Button asChild size="sm">
+                    <Link href="/studio">
+                      Open Gameplay Studio
+                      <ArrowRight />
+                    </Link>
+                  </Button>
+                </div>
+              )}
             </Reveal>
           ))}
         </ul>
+      </section>
+
+      {/* How it fits together */}
+      <section className="container-page py-20 sm:py-24">
+        <SectionHeader
+          eyebrow="How it fits together"
+          title="From your capture to a verified 60 FPS export"
+          description="Gameplay Studio sends every clip down one pipeline. You choose where it renders; Model Lab and $FORGE sit around it."
+        />
+        <Reveal className="mt-12 rounded-3xl border border-border-tint bg-card p-6 sm:p-8">
+          <div className="grid items-center gap-2 lg:grid-cols-[1fr_auto_1.15fr_auto_1fr] lg:gap-0">
+            <Node icon={MonitorPlay} title="Gameplay Studio" detail="Checks your capture in the browser" />
+            <Connector />
+            <div className="flex flex-col gap-3 rounded-2xl border border-dashed border-border-tint p-3">
+              <p className="px-1 font-mono text-[0.68rem] tracking-[0.12em] text-muted-foreground uppercase">You choose where it renders</p>
+              <Node icon={Cpu} title="Your GPU" detail="In the browser · free · clip stays local" accent />
+              <Node icon={Cloud} title="FORGE cloud GPU" detail="NVIDIA workers · queue + Dashboard" accent />
+            </div>
+            <Connector />
+            <Node icon={BadgeCheck} title="Verified export" detail="60 FPS MP4 up to 4K, audio kept" />
+          </div>
+          <div className="mt-6 grid gap-3 border-t border-border pt-6 sm:grid-cols-2">
+            <div className="flex items-start gap-3 rounded-2xl border border-border bg-background px-4 py-3.5">
+              <Bot aria-hidden className="mt-0.5 size-5 shrink-0 text-primary" />
+              <div>
+                <p className="text-sm font-semibold text-foreground">Model Lab</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">Agents refine frames, train and evaluate, so the renders keep getting better.</p>
+              </div>
+            </div>
+            <div className="flex items-start gap-3 rounded-2xl border border-border bg-background px-4 py-3.5">
+              <Wallet aria-hidden className="mt-0.5 size-5 shrink-0 text-primary" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-foreground">$FORGE</p>
+                  <StatusPill tone="amber">Launching soon</StatusPill>
+                </div>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">Holder access for longer exports and, later, settling GPU work.</p>
+              </div>
+            </div>
+          </div>
+        </Reveal>
       </section>
 
       {/* $FORGE */}
@@ -255,23 +326,22 @@ export default function EcosystemPage() {
           <div className="grid gap-12 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16">
             <div>
               <StatusPill tone="amber" dot>
-                Planned / Coming soon
+                Launching soon
               </StatusPill>
               <h2 className="mt-4 text-3xl leading-[1.12] font-semibold tracking-[-0.03em] text-foreground sm:text-[2.5rem]">
-                $FORGE, the planned ecosystem token
+                $FORGE, the last piece
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground sm:text-lg">
-                $FORGE is intended as a utility token for FORGE products. It does not exist yet. The
-                uses listed here are proposals that may change or be dropped as the design, and the
-                rules that apply to it, become clearer.
+                $FORGE is the utility token for FORGE products. The product it plugs into is finished:
+                holder access is built into Gameplay Studio and switches on the day the token launches.
               </p>
 
               <div className="mt-8 rounded-2xl border border-border-tint bg-background p-6">
-                <h3 className="text-sm font-semibold text-foreground">To be clear about today</h3>
+                <h3 className="text-sm font-semibold text-foreground">To be clear before launch</h3>
                 <ul className="mt-4 flex flex-col gap-3">
-                  {NOT_TODAY.map((item) => (
+                  {CLEAR.map((item) => (
                     <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
-                      <Minus aria-hidden className="mt-0.5 size-4 shrink-0 text-slate-400" />
+                      <Minus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       {item}
                     </li>
                   ))}
@@ -280,9 +350,7 @@ export default function EcosystemPage() {
             </div>
 
             <div>
-              <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                Proposed utility
-              </h3>
+              <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Utility</h3>
               <ol className="mt-4 flex flex-col">
                 {UTILITY.map((item, index) => (
                   <Reveal
@@ -297,7 +365,7 @@ export default function EcosystemPage() {
                     <div className="flex-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-base font-semibold text-foreground">{item.title}</h4>
-                        <StatusPill tone="neutral">Proposed</StatusPill>
+                        <StatusPill tone={item.tone}>{item.status}</StatusPill>
                       </div>
                       <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{item.body}</p>
                     </div>
@@ -309,19 +377,25 @@ export default function EcosystemPage() {
         </div>
       </section>
 
-      {/* Sequence */}
+      {/* Roadmap */}
       <section className="container-page py-20 sm:py-24">
         <SectionHeader
-          eyebrow="Sequence"
-          title="Product first, ecosystem after"
-          description="The order matters: each stage has to work before the next one begins. We are not publishing dates."
+          eyebrow="Roadmap"
+          title="Three phases done, one to go"
+          description="The product came first. The token launch is the next step, and expansion follows once it is live."
         />
-        <ol className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <ol className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
           {PHASES.map((phase, index) => (
-            <Reveal as="li" key={phase.label} delay={index * 0.06} className="surface flex flex-col p-6">
+            <Reveal
+              as="li"
+              key={phase.label}
+              delay={index * 0.06}
+              className={cn("surface relative flex flex-col p-6", phase.status === "Next" && "border-amber-300/40")}
+            >
               <div className="flex items-center justify-between gap-3">
                 <span className="font-mono text-xs text-muted-foreground">{phase.label}</span>
-                <StatusPill tone={phase.tone} dot={phase.status === "Current"}>
+                <StatusPill tone={phase.tone} dot={phase.status === "Next"}>
+                  {phase.status === "Done" && <Check aria-hidden />}
                   {phase.status}
                 </StatusPill>
               </div>
@@ -333,17 +407,22 @@ export default function EcosystemPage() {
 
         <div className="mt-14 flex flex-col items-start justify-between gap-6 rounded-3xl border border-border-tint bg-card p-8 shadow-soft sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-xl font-semibold tracking-tight text-foreground">See what exists today</h2>
+            <h2 className="text-xl font-semibold tracking-tight text-foreground">Try what is live</h2>
             <p className="mt-1.5 text-sm text-muted-foreground">
-              {LIVE ? "The ClipRescue Studio is open, running Standard Enhancement." : "The ClipRescue Studio is open in demo mode."}
+              Render a gameplay clip at 60 FPS on your own GPU or in the cloud.
             </p>
           </div>
-          <Button asChild size="lg">
-            <Link href="/studio">
-              Open the Studio
-              <ArrowRight />
-            </Link>
-          </Button>
+          <div className="flex flex-wrap gap-3">
+            <Button asChild size="lg">
+              <Link href="/studio">
+                Open Gameplay Studio
+                <ArrowRight />
+              </Link>
+            </Button>
+            <Button asChild size="lg" variant="outline">
+              <Link href="/technology">See the technology</Link>
+            </Button>
+          </div>
         </div>
       </section>
     </>

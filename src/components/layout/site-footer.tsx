@@ -72,8 +72,8 @@ export function SiteFooter() {
         <div className="mt-12 grid gap-4 border-t border-border pt-6 text-xs leading-relaxed text-muted-foreground md:grid-cols-2">
           {API_BASE_URL !== null ? (
             <p>
-              ClipRescue offers Standard Enhancement with FFmpeg. GPU export availability is shown
-              in Gameplay Studio.
+              Gameplay Studio exports AI-interpolated 60 FPS gameplay with optional 1440p or 4K
+              upscaling, rendered on your GPU or on FORGE cloud GPU workers.
             </p>
           ) : (
             <p>
@@ -83,7 +83,7 @@ export function SiteFooter() {
             </p>
           )}
           <p>
-            <strong className="font-medium text-foreground">$FORGE is planned, not live.</strong> No token
+            <strong className="font-medium text-foreground">$FORGE has not launched yet.</strong> No token
             has been issued or offered. Nothing on this site is financial advice or a promise of future
             value.
           </p>

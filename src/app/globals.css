@@ -349,3 +349,7 @@
 @media (forced-colors: active) {
   .landing-edition-glow { color: CanvasText; }
 }
+
+/* Technology page walkthrough: fill the active step's bar over the autoplay interval. */
+@keyframes pipeline-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.pipeline-progress { transform-origin: left; animation: pipeline-progress linear both; }

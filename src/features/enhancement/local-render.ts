@@ -96,5 +96,5 @@ export function formatEta(seconds: number): string {
 export const LOCAL_STAGES = ["Model download", "Warm-up", "Rendering", "Finalizing"] as const;
 export type LocalStage = (typeof LOCAL_STAGES)[number];
 
-/** Rough first-run download: two gzip'd FP32 RIFE packages are ~22 MB each plus a ~28 MB runtime; one package loads per run. */
+/** Rough first-run download: two gzip'd FP32 interpolation model packages are ~22 MB each plus a ~28 MB runtime; one package loads per run. */
 export const FIRST_RUN_DOWNLOAD_MB = 50;

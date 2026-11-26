@@ -39,6 +39,10 @@ const nextConfig: NextConfig = {
   async headers() {
     return browserGpuHeaders;
   },
+  async redirects() {
+    // The Standard Enhancer moved to /legacy/standard-enhancer and is no longer linked; old links land in Gameplay Studio.
+    return [{ source: "/studio/standard", destination: "/studio", permanent: true }];
+  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

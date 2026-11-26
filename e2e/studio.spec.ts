@@ -23,7 +23,7 @@ function probe(file: string) {
 }
 
 async function loadClip(page: Page, file: string) {
-  await page.goto("/studio/standard");
+  await page.goto("/legacy/standard-enhancer");
   await expect(page.getByTestId("mode-banner")).toContainText("Standard Enhancement");
   await page.locator('input[type="file"]').first().setInputFiles(file);
 }

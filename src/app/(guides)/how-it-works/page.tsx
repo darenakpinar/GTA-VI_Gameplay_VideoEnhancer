@@ -13,7 +13,7 @@ export default function WorkflowPage() {
         <p>Drop an H.264 MP4 into the Studio. Your browser reads its duration and dimensions and shows a preview before you submit it. If a check fails, the Studio explains what to change.</p>
       </GuideSection>
       <GuideSection title="2. Choose your export">
-        <p>For gameplay, select an output resolution and check worker availability for the 60 FPS export. For general footage, open Standard Enhancer and choose a preset for a 2× export.</p>
+        <p>Choose where to render (your GPU or the cloud) and the output resolution: the original size, 1440p or 4K. The export is always 60 FPS, or 59.94 FPS for 29.97 FPS captures.</p>
       </GuideSection>
       <GuideSection title="3. Follow your job">
         {API_BASE_URL ? <p>Start processing to upload your clip. The Dashboard shows the job as it moves through the queue. When it finishes, compare the source and result in the Studio and download the video before it expires.</p>
