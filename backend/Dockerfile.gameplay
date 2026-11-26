@@ -1,0 +1,23 @@
+ARG FORGE_INTERPOLATION_IMAGE=forge-interpolate:local
+FROM ${FORGE_INTERPOLATION_IMAGE}
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    FORGE_WORKER_ROLE=gpu \
+    FORGE_GAMEPLAY_WORKER_PATH=forge-interpolate \
+    FORGE_STORAGE_ROOT=/data/storage \
+    FORGE_WORK_DIR=/data/work
+
+COPY requirements.txt requirements-s3.txt /opt/forge-api/
+RUN python -m venv /opt/forge-env \
+    && env -u PIP_CONSTRAINT /opt/forge-env/bin/python -m pip install -r /opt/forge-api/requirements-s3.txt \
+    && useradd --create-home --uid 10001 forge \
+    && mkdir -p /data/storage /data/work /reports \
+    && chown -R forge:forge /data /reports
+
+ENV PYTHONPATH=/opt/forge-api
+COPY app /opt/forge-api/app
+
+# Keep the interpolation Python and working directory for the model tools.
+USER forge
+ENTRYPOINT ["/opt/forge-env/bin/python", "-m", "app.workers.enhancement_worker"]

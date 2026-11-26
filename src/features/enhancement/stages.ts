@@ -1,4 +1,4 @@
-import type { JobStage } from "@/types/enhancement";
+import type { EnhancementJob, JobStage } from "@/types/enhancement";
 
 export interface StageInfo {
   id: JobStage;
@@ -7,7 +7,11 @@ export interface StageInfo {
   description: string;
 }
 
-/** Ordered pipeline stages, as the backend is expected to report them. */
+/**
+ * The demo walkthrough's stages: the planned AI pipeline, shown on a timer.
+ * Real jobs do not use this list. They carry their own `pipeline`, reported
+ * by the engine that runs them (see `stagesFor`).
+ */
 export const JOB_STAGES: readonly StageInfo[] = [
   {
     id: "validating",
@@ -36,6 +40,11 @@ export const JOB_STAGES: readonly StageInfo[] = [
   },
 ];
 
-export function stageIndex(stage: JobStage | null): number {
-  return stage ? JOB_STAGES.findIndex((s) => s.id === stage) : -1;
+/** The stages a job actually goes through: its engine's pipeline, or the demo walkthrough. */
+export function stagesFor(job: Pick<EnhancementJob, "pipeline">): readonly StageInfo[] {
+  return job.pipeline ?? JOB_STAGES;
+}
+
+export function stageIndex(stage: JobStage | null, stages: readonly StageInfo[] = JOB_STAGES): number {
+  return stage ? stages.findIndex((s) => s.id === stage) : -1;
 }

@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import { StudioWorkspace } from "@/components/studio/studio-workspace";
 
 export const metadata: Metadata = {
-  title: "ClipRescue Studio",
-  description: "Load a clip, choose enhancement settings and walk through the ClipRescue processing workflow.",
+  title: "GTA 6 Gameplay Enhancer",
+  description: "Turn GTA 6 gameplay captures into smoother 60 FPS clips with an optional 1440p upscale in FORGE Studio.",
 };
 
 export default function StudioPage() {
-  return <StudioWorkspace />;
+  return <StudioWorkspace mode="gameplay" />;
 }

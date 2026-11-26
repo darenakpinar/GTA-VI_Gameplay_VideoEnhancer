@@ -1,0 +1,85 @@
+"""Check token ownership against the configured EVM chain at job admission."""
+
+import re
+from uuid import UUID
+
+import httpx
+from redis import Redis
+
+from app.core.config import Settings
+from app.core.errors import ApiError
+
+FREE_CLIP_SECONDS = 10
+VERIFICATION_TTL_SECONDS = 15 * 60
+
+
+def verification_key(owner: UUID) -> str:
+    return f"forge:holder:{owner}"
+
+
+def configured(settings: Settings) -> bool:
+    return bool(
+        settings.holder_chain_id
+        and settings.holder_token_address
+        and settings.holder_min_tokens
+        and settings.holder_rpc_url
+    )
+
+
+def require_configuration(settings: Settings) -> None:
+    if not configured(settings):
+        raise ApiError(
+            403,
+            "HOLDER_ACCESS_PENDING",
+            f"Holder access is pending. Trim the clip to {FREE_CLIP_SECONDS} seconds for a free export.",
+        )
+
+
+def check_balance(settings: Settings, address: str) -> None:
+    require_configuration(settings)
+    contract = settings.holder_token_address
+
+    def rpc(client: httpx.Client, method: str, params: list) -> str:
+        response = client.post(
+            settings.holder_rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        )
+        response.raise_for_status()
+        result = response.json().get("result")
+        if not isinstance(result, str) or not re.fullmatch(r"0x[0-9a-fA-F]+", result):
+            raise ValueError("Invalid chain response")
+        return result
+
+    def read(client: httpx.Client, data: str) -> int:
+        result = rpc(client, "eth_call", [{"to": contract, "data": data}, "latest"])
+        if len(result) != 66:
+            raise ValueError("Invalid ERC-20 return value")
+        return int(result, 16)
+
+    try:
+        with httpx.Client(timeout=4) as client:
+            if int(rpc(client, "eth_chainId", []), 16) != settings.holder_chain_id:
+                raise ValueError("Unexpected chain")
+            decimals = read(client, "0x313ce567")
+            if decimals > 255:
+                raise ValueError("Invalid token decimals")
+            balance = read(client, "0x70a08231" + address[2:].lower().zfill(64))
+    except (ValueError, AttributeError, httpx.HTTPError) as exc:
+        raise ApiError(
+            503, "BALANCE_UNAVAILABLE", "The token balance could not be verified. Try again shortly.", retryable=True
+        ) from exc
+    if balance < settings.holder_min_tokens * 10**decimals:
+        raise ApiError(
+            403,
+            "INSUFFICIENT_FORGE",
+            f"This wallet needs at least {settings.holder_min_tokens:,} FORGE for longer clips.",
+        )
+
+
+def require_holder(redis: Redis, settings: Settings, owner: UUID) -> None:
+    require_configuration(settings)
+    address = redis.get(verification_key(owner))
+    if not address:
+        raise ApiError(
+            403, "WALLET_REQUIRED", f"Connect and verify your wallet to export a clip over {FREE_CLIP_SECONDS} seconds."
+        )
+    check_balance(settings, address.decode() if isinstance(address, bytes) else address)

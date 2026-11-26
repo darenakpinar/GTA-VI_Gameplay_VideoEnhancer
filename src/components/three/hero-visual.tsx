@@ -47,11 +47,11 @@ class SceneBoundary extends Component<{ onError: () => void; children: React.Rea
  * cross-fades to the live 3D scene once it is running. Without WebGL (or if
  * the context is lost) the illustration simply stays.
  */
-export function HeroVisual({ className }: { className?: string }) {
+export function HeroVisual({ className, compact = false }: { className?: string; compact?: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const supported = useSyncExternalStore(subscribeNever, detectWebGL, () => false);
   const reducedMotion = useReducedMotion() ?? false;
-  const [inView, setInView] = useState(true);
+  const [inView, setInView] = useState(!compact);
   const [ready, setReady] = useState(false);
   const [broken, setBroken] = useState(false);
 
@@ -65,13 +65,14 @@ export function HeroVisual({ className }: { className?: string }) {
     return () => observer.disconnect();
   }, []);
 
-  const live = supported && !broken;
+  const live = supported && !broken && (!compact || (!reducedMotion && (inView || ready)));
 
   return (
     <div
       ref={containerRef}
       data-testid="hero-visual"
       data-mode={live && ready ? "webgl" : "static"}
+      aria-hidden
       className={cn("pointer-events-none relative aspect-[5/4] w-full select-none", className)}
     >
       <HeroFallback
@@ -91,6 +92,7 @@ export function HeroVisual({ className }: { className?: string }) {
             <HeroScene
               paused={!inView}
               reducedMotion={reducedMotion}
+              compact={compact}
               onReady={() => setReady(true)}
               onContextLost={() => setBroken(true)}
             />

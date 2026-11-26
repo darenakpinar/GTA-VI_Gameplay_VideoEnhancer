@@ -1,11 +1,46 @@
 # FORGE — Architecture
 
-Phase 1 is a frontend-only Next.js application. It contains the complete ClipRescue
-interface and a local **demo service** that stands in for the processing backend.
-No video is uploaded, no model runs and no enhanced file is ever produced.
+FORGE's first product, ClipRescue, is a Next.js frontend and a Python backend
+that really processes video.
 
-This document covers the module boundaries that matter, how the simulation is kept
-out of the UI, and what the backend has to provide to replace it.
+- **Frontend** (`src/`): the Studio, the Dashboard and the marketing pages.
+- **Backend** (`backend/`): a FastAPI API, a PostgreSQL schema, a Redis/RQ job
+  queue and a worker that runs FFmpeg.
+
+Standard Enhancement runs conventional FFmpeg filters. Gameplay processing uses an independently deployed RIFE worker when a qualified profile is online. The generic AI restoration adapter requires a configured inference backend. The current audit records the schema, transaction boundaries, deployment sequence and validation evidence. [Backend audit](docs/BACKEND_AUDIT.md) · [Database](docs/DATABASE.md) · [GPU integration](docs/GPU_INTEGRATION.md)
+
+## System overview
+
+```text
+ Browser (Next.js, src/)
+    │  HTTPS + guest-session cookie            signed, expiring media URLs
+    v                                                    ^
+ ┌─────────────────────────────── FastAPI (backend/app) ─┴───────────────┐
+ │  /api/v1/uploads   stream to disk, FFprobe, validate, store           │
+ │  /api/v1/jobs      create, list, status, cancel, delete, download     │
+ │  /api/v1/health, /engines                                             │
+ └──────┬───────────────────────────┬───────────────────────────┬────────┘
+        │ rows                      │ job id                    │ objects
+        v                           v                           v
+   PostgreSQL                  Redis (RQ queue,          Storage (private):
+   owners, sessions,           rate limits,              local directory, or
+   assets, jobs, events        worker registry)          an S3-compatible bucket
+        ^                           │                           ^
+        │ claim, heartbeat,         v                           │ fetch input,
+        │ state changes      ┌──────────────┐                   │ put output
+        └────────────────────┤    Worker    ├───────────────────┘
+                             │ FFmpeg engine│
+                             └──────────────┘
+```
+
+Three things are true of this layout and are relied on throughout:
+
+1. **The database is the source of truth.** The queue carries only a job id.
+   If Redis loses everything, the queue is rebuilt from the QUEUED rows.
+2. **The API and the worker share no filesystem.** They exchange storage keys
+   and go through the storage adapter, so the worker can be on another machine.
+3. **A job completes only with a verified output.** There is no path that marks
+   a job COMPLETED, or shows a download, without a file that passed verification.
 
 ## Stack
 
@@ -17,9 +52,15 @@ out of the UI, and what the backend has to provide to replace it.
 | Components | shadcn/ui on Radix primitives (`src/components/ui`)                 |
 | Motion     | `motion` for scroll reveals; CSS animations for above-the-fold      |
 | 3D         | three.js via React Three Fiber and drei                             |
-| Tests      | Vitest (unit); manual browser pass documented in `README.md`        |
+| API        | Python 3.12, FastAPI, Pydantic 2                                    |
+| Database   | PostgreSQL 16, SQLAlchemy 2.x, Alembic (SQLite for zero-setup dev)  |
+| Queue      | Redis 7, RQ                                                         |
+| Processing | FFmpeg and FFprobe, run as child processes without a shell          |
+| Storage    | Local private directory, or any S3-compatible bucket                |
+| Tests      | Vitest (frontend units), pytest (backend), Playwright (end to end)  |
 
-Every route is statically prerendered. All dynamic behaviour is client-side.
+Every frontend route is statically prerendered. All dynamic behaviour is
+client-side, against the API.
 
 ## Module map
 
@@ -40,14 +81,38 @@ src/
     enhancement/        Presets, output-size maths, pipeline stages, Studio phases.
     jobs/               JobStore (client cache of jobs) and the useJobs hook.
   lib/
-    api/                EnhancementApi interface, HTTP client, client factory.
+    api/                EnhancementApi interface, HTTP client, wire mapping, client factory.
     mock/               DemoEnhancementClient, the simulated backend.
     config/             Upload limits, site/nav config, demo asset manifest.
     format.ts           Display formatting (bytes, timecodes, codecs, dates).
     utils.ts            `cn` class-name helper (shadcn convention).
   types/                Domain models shared by UI, demo service and HTTP client.
-scripts/                generate-demo-clips.swift (renders the sample video pair).
+scripts/                generate-demo-clips.swift, dev-backend.sh.
 public/demo/            The two sample clips.
+e2e/                    Playwright specs for the real workflow.
+
+backend/
+  app/
+    main.py             Application factory: middleware, CORS, routers.
+    api/                HTTP layer. uploads, jobs, health; deps (session, owner),
+                        media (authorisation + range streaming), serializers.
+    core/               config (FORGE_* settings), security (tokens, signed URLs,
+                        file names), errors (one error shape), logging (JSON).
+    db/                 models (the schema), base (types), session (engine).
+    schemas/            Pydantic request/response models. camelCase on the wire.
+    services/           jobs (state machine, claims, recovery), storage (local/S3),
+                        sessions, validation, upload_stream, queue, ratelimit,
+                        retention, workers (registry).
+    processing/         base (EnhancementEngine contract), ffmpeg_engine,
+                        ai_engine (adapter, no model), probe, verify,
+                        ffmpeg_runner, registry.
+    workers/            enhancement_worker (process), runner (one job),
+                        tasks (RQ entry point), maintenance, runtime.
+    cli.py              cleanup, recover, reset-dev.
+  migrations/           Alembic.
+  tests/                pytest.
+compose.yaml            Redis, PostgreSQL; optional S3 store, API and worker.
+docs/                   DATABASE.md, GPU_INTEGRATION.md.
 ```
 
 ### Dependency rule
@@ -65,7 +130,7 @@ app  ->  components  ->  features  ->  lib/api (interface)  <-  lib/mock
 - `features/` hold logic and hooks, no layout. Everything in them is unit-testable
   without a DOM.
 
-## The backend seam: `EnhancementApi`
+## The frontend seam: `EnhancementApi`
 
 `src/lib/api/client.ts` defines the only contract between the UI and whatever
 executes jobs:
@@ -75,35 +140,50 @@ executes jobs:
 | `uploadVideo(file, metadata, opts)` | Upload a source clip, with progress and abort   |
 | `createJob({ videoId, settings })`  | Queue an enhancement job                        |
 | `getJob(jobId)`                     | Current status and progress                     |
-| `watchJob(jobId, listener)`         | Push progress until the job is terminal         |
+| `watchJob(jobId, listener)`         | Push updates until the job is terminal          |
 | `cancelJob(jobId)`                  | Request cancellation                            |
-| `getResult(jobId)`                  | The enhanced output, or `null`                  |
-| `listJobs()`                        | Enhancement history, newest first               |
-| `deleteJob(jobId)`                  | Remove a finished job from history              |
+| `getResult(jobId)`                  | The output, or `null`                           |
+| `listJobs()`                        | History, newest first                           |
+| `deleteJob(jobId)`                  | Remove a finished job and its files             |
+| `listModes()`                       | Processing modes and their availability         |
 
-`mode: "demo" | "live"` tells the UI whether results can exist.
+Two implementations, chosen in one place (`getEnhancementApi()`):
 
-Two implementations:
+- **`HttpEnhancementClient`** (`lib/api/http-client.ts`) — used when
+  `NEXT_PUBLIC_FORGE_API_URL` is set. Talks to the FastAPI backend. Exercised by
+  unit tests and by the Playwright suite against a running stack.
+- **`DemoEnhancementClient`** (`lib/mock/demo-client.ts`) — used when it is
+  unset. Simulates the stages on a timer and never produces output.
 
-- **`DemoEnhancementClient`** (`lib/mock/demo-client.ts`) — used when
-  `NEXT_PUBLIC_FORGE_API_URL` is unset.
-- **`HttpEnhancementClient`** (`lib/api/http-client.ts`) — used when it is set.
-  Written against the route table below, but **not exercised**: no backend exists.
+The two never mix. The choice is a build-time constant, a demo job is flagged
+`simulated: true`, and if the backend is unreachable in live mode the UI says so
+and disables processing; it does not fall back to the simulation.
 
-`getEnhancementApi()` is the single place that chooses between them.
+`lib/api/wire.ts` holds the backend's JSON shapes and maps them to the domain
+types, so components never see backend field names:
+
+| Backend `status` | UI `status` | UI `progress.stage` |
+| --- | --- | --- |
+| `QUEUED` | `queued` | — |
+| `VALIDATING`, `PROCESSING`, `ENCODING`, `FINALIZING` | `processing` | the same, lower-cased |
+| `COMPLETED` | `completed` | — |
+| `FAILED`, `CANCELLED` | `failed`, `canceled` | the stage it stopped in |
 
 ### Domain types (`src/types/enhancement.ts`)
 
-`VideoMetadata`, `EnhancementPreset`, `EnhancementSettings`, `EnhancementJob`,
-`EnhancementStatus`, `JobStage`, `JobProgress`, `EnhancementResult`, `APIError`,
-`UploadedVideo`, `CreateJobRequest`. They are plain JSON shapes (ISO-8601 strings,
-no `Date`/`File`) so they can be shared with, or generated from, the backend schema.
+Plain JSON shapes (ISO-8601 strings, no `Date`/`File`). The fields that carry
+the honesty guarantees:
 
-Two fields carry the honesty guarantees:
-
-- `EnhancementJob.simulated` — `true` for every demo job.
-- `EnhancementJob.result` — `null` unless a real output exists. The UI only renders
-  a download link or a real before/after comparison when it is non-null.
+- `EnhancementJob.simulated` — `true` for every demo job, `false` for real ones.
+- `EnhancementJob.result` — non-null only when the backend produced a verified
+  output that is still stored. The UI renders a comparison or a download link
+  only then.
+- `EnhancementJob.mode` — how the job is processed, in the backend's words,
+  including `kind: "conventional" | "ai"`. Shown next to every result.
+- `EnhancementJob.pipeline` — the stages this job's engine really performs.
+- `JobProgress.stageProgress` / `overall` — `number | null`. Real jobs report a
+  number only where the backend measured one (FFmpeg's encode position). `null`
+  renders as an indeterminate bar. Nothing is estimated.
 
 ## How the simulation stays out of the UI
 
@@ -114,7 +194,7 @@ the job's status, stage and progress from elapsed time (`materialize()`).
 Consequences:
 
 - UI code contains no `setTimeout`/`setInterval` for progress. It subscribes with
-  `watchJob`, exactly as it will against the real backend.
+  `watchJob`, exactly as it does against the real backend.
 - A demo job keeps "running" across client-side navigation and survives a reload,
   because its state is recomputed from the stored start time.
 - The client's single interval exists only while something is watching an active
@@ -129,31 +209,72 @@ started in one appears in the other. It knows nothing about demo mode.
 ## Studio workflow
 
 ```text
-IDLE -> FILE_SELECTED -> READY -> PROCESSING -> COMPLETE
-              |            ^          |
-              v            |          +-> ERROR (job failed)
-            ERROR  (validation)       +-> READY (job canceled)
+IDLE -> FILE_SELECTED -> READY -> UPLOADING -> PROCESSING -> COMPLETE
+              |            ^                       |
+              v            |                       +-> ERROR (job failed)
+            ERROR  (validation)                    +-> READY (job canceled)
 ```
 
-`deriveStudioPhase(inspection, job)` computes the phase from two inputs; it is not
-stored. `PROCESSING` and `COMPLETE` are displayed as `DEMO_PROCESSING` and
-`DEMO_COMPLETE` whenever `job.simulated` is true (`phaseLabel`).
+`deriveStudioPhase(inspection, job, uploading)` computes the phase; it is not
+stored. `UPLOADING` exists only against a real backend, and its percentage is
+the browser's own count of bytes sent. `PROCESSING` and `COMPLETE` are displayed
+as `DEMO_PROCESSING` and `DEMO_COMPLETE` whenever `job.simulated` is true.
+
+`JobStore.submit` uploads a file once per session and reuses the upload for
+later runs with other settings. Each click sends a fresh `Idempotency-Key`.
 
 Selecting a file runs entirely in the browser:
 
-1. `validateFile` — type/extension, empty file, 100 MB limit. Stops here on failure,
+1. `validateFile` — type/extension, empty file, 300 MB limit. Stops here on failure,
    so an oversized or non-MP4 file is never decoded.
 2. `inspectVideo` — a detached `<video>` reads duration and frame size, while
    `readMp4Info` parses the `moov` box for codec fourcc and frame rate (neither is
    exposed by the media element).
-3. `validateMetadata` — 30 s, 1280×720 (long edge/short edge, so portrait passes),
-   plus a non-blocking warning when the codec is not H.264.
+3. `validateMetadata` — 30 s, 1280×720 (long edge/short edge, so portrait passes).
+   A codec other than H.264 is an error against a real backend (which rejects
+   it) and a warning in demo mode.
+
+These browser checks save a pointless upload. They are not the control: the API
+repeats every one of them on the bytes it actually received.
 
 `useVideoFile` creates the preview object URL inside an effect and revokes it in
 that effect's cleanup, so the URL is released on replace, on remove and on unmount.
 
 Limits live in `lib/config/limits.ts` and are reused by the dropzone, the validator
 and the FAQ copy.
+
+### Browser GPU rendering (Gameplay Studio, behind a flag)
+
+With `NEXT_PUBLIC_BROWSER_GPU=1` at build time, Gameplay Studio offers
+**Use my GPU** next to **Render in the cloud**. The plan and qualification
+rules are in [docs/BROWSER_GPU_RENDERING.md](docs/BROWSER_GPU_RENDERING.md).
+
+- **No backend.** A local run never calls `/api/v1`: no upload, no job row, no
+  guest session, no request log. Read endpoints that Studio calls anyway (`GET
+  /engines`, `GET /jobs`) use `optional_owner`, so they create no rows either.
+  The free 30-second local limit is enforced in the browser only. It is not an
+  access control, because the work runs on the visitor's own hardware.
+- **What the server does see:** ordinary static GETs from `/browser-gpu/`,
+  including the model package for the selected input size. A web server or CDN
+  access log can therefore show that an IP fetched the 720p or 1080p model,
+  never anything about the clip.
+- **Assets** (`public/browser-gpu/`): `worker.mjs`, `gpu.mjs`, `media.mjs`,
+  `timing.mjs`; `vendor/` (ONNX Runtime Web and Mediabunny, copied from
+  `node_modules` by `scripts/browser-gpu/prepare.mjs` on `predev`/`prebuild`
+  and git-ignored); `models/` (`<sha256>.onnx.gz` packages plus
+  `manifest.json`, built by `interpolation/export_browser.py`).
+- **Caching** (`next.config.ts` `headers()`): model packages are named by their
+  digest and served `immutable` for one year, as `application/octet-stream`
+  (the worker gunzips them itself, so they must never be sent with
+  `Content-Encoding: gzip`). Everything else under `/browser-gpu/`, including
+  `manifest.json`, is `no-cache` and revalidated by ETag, so a deploy can't mix
+  scripts and runtime files from two releases.
+- **Cloud fallback** uses the ordinary `GET /engines` gameplay record. Its
+  `qualifiedInputs` list `(width, height, upscaleFactor, targetHeight)`. 720p→1440p
+  appears as `upscaleFactor: 2, targetHeight: 0`, and the other targets as
+  `upscaleFactor: 1` with a `targetHeight`. Cloud accepts 30, 29.97, 60 and
+  59.94 FPS for every profile. Cloud is free only up to `FREE_CLIP_SECONDS`
+  (10 s); longer cloud runs need holder access (`GET /wallet/policy`).
 
 ### Next.js 16 note: routes are hidden, not unmounted
 
@@ -169,8 +290,15 @@ on return. The code relies on this deliberately:
 ## `VideoComparison`
 
 `components/video/video-comparison.tsx` takes two `{ src, label?, poster? }` sources
-and renders both in one transport. It accepts any URL a `<video>` can play, so
-`EnhancementResult.originalUrl` / `outputUrl` plug in directly.
+and renders both in one transport. For a real job these are the signed URLs of
+the stored original and the stored output (`EnhancementResult.originalUrl` /
+`outputUrl`), streamed from the API with HTTP range requests so seeking works.
+
+- The resolutions shown under the stage are read from the decoded videos, not
+  passed in, and the `processing` line states the mode, e.g. "Standard
+  Enhancement · FFmpeg (conventional, not AI)".
+- If either video fails to load, the player shows an error. It never
+  substitutes other content.
 
 - The enhanced video is the clock and the only audible track; the original is
   re-aligned when it drifts more than 80 ms.
@@ -204,90 +332,169 @@ It is an original React Three Fiber scene rather than Spline: the connected Spli
 account is on the Free plan, whose exports carry the Spline logo, and the brief
 rules out hiding it.
 
-## Planned backend
+## Backend
 
-Target: **Docker-based services behind one API gateway**, deployed with Docker
-Compose across the two FORGE-owned GPU hosts. The frontend only ever talks to the
-gateway, so service boundaries can change without touching the UI.
+### API (`/api/v1`)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/uploads` | Upload one MP4 (`multipart/form-data`, field `file`) |
+| `GET` | `/uploads`, `/uploads/{id}` | The caller's uploads |
+| `GET` | `/uploads/{id}/content` | Stream the original (owner or signed URL) |
+| `POST` | `/jobs` | Create a job: `{ uploadId, preset, upscaleFactor, mode }` |
+| `GET` | `/jobs`, `/jobs/{id}` | History and status |
+| `POST` | `/jobs/{id}/cancel` | Cancel |
+| `GET` | `/jobs/{id}/download` | Stream the output (owner or signed URL) |
+| `DELETE` | `/jobs/{id}` | Remove a finished job and delete its files |
+| `GET` | `/engines` | Processing modes and availability |
+| `GET` | `/health`, `/health/live` | Readiness and liveness |
+
+Phase 1 sketched these as `/v1/videos` and `/v1/jobs/{id}/result`. They became
+`/api/v1/uploads` and a `/download` endpoint; only `HttpEnhancementClient`
+changed on the frontend.
+
+Errors always have the shape `{ code, message, retryable, details? }`. Messages
+are written for end users and never contain paths, SQL or FFmpeg output.
+
+### Upload path
+
+1. The body is parsed as it arrives (`services/upload_stream.py`), not buffered:
+   at most 300 MB of file content is written by default, the first bytes must
+   look like an MP4, and memory use is one network chunk.
+2. The file goes to a scratch directory under a generated name. The client's
+   file name is never used to build a path; it is reduced to a display name.
+3. FFprobe inspects the stream with the MP4 demuxer forced and protocols limited
+   to local files, so a crafted file cannot make it read playlists or URLs.
+4. Rules are applied to what FFprobe measured: MP4, H.264, ≤ 30 s, ≤ 1280×720.
+5. Only then is the file moved to private storage and a `media_assets` row
+   committed. Any failure removes the file.
+
+### Sessions and access
+
+There are no accounts yet. The first upload starts a **guest session**: a random
+256-bit token in an `HttpOnly`, `SameSite=Lax` cookie, stored as a SHA-256 hash.
+Every query is scoped to the session's owner; someone else's job is a 404.
+Anonymous reads create nothing. Media is served only through the API, to the
+owner's cookie or to a short-lived signed URL issued in the owner's own
+responses. CORS allows only the configured origins. Uploads, job creation and
+session creation are rate limited, and each owner has a cap on unfinished jobs
+and on stored bytes.
+
+### Jobs, queue and worker
+
+Creating a job writes a QUEUED row (idempotently) and then enqueues the job id.
+A worker claims it with a conditional update, which hands it a claim token that
+fences every later write. The full state machine, idempotency rules, concurrency
+controls and recovery are in [`docs/DATABASE.md`](docs/DATABASE.md).
+
+The worker (`workers/runner.py`) runs one job as:
 
 ```text
-Browser (Next.js)
-      |
-      v
-  api-gateway        FastAPI. Auth, validation, routing. The only public surface.
-      |
-      +--> upload-service    Accepts uploads, probes with FFmpeg, writes to object storage.
-      +--> job-service       Job records in PostgreSQL, enqueues work on Redis/RQ.
-      |                                |
-      |                                v
-      |                     Redis (RQ queues)
-      |                        |                |
-      |                        v                v
-      |               gpu-worker (4060 Ti)   gpu-worker (3080 Mobile)
-      |               8 GB VRAM              16 GB VRAM
-      |               PyTorch + CUDA + FFmpeg, one container per host
-      |                        |                |
-      +<--- progress ----------+----------------+
-                               v
-                    S3-compatible object storage (sources and results)
+claim ─> fetch input from storage ─> FFprobe + re-validate        (VALIDATING)
+      ─> engine.prepare ─> engine.process                          (PROCESSING [, ENCODING])
+      ─> engine.finalize (verify) ─> store output ─> complete      (FINALIZING)
 ```
 
-Nothing in this diagram exists yet.
+- **Progress** is FFmpeg's own `out_time` divided by the clip duration, read
+  from `-progress`. Stages that cannot be measured report `null`.
+- **Heartbeat** runs on a thread once a second: liveness, progress, and a check
+  for cancellation or a lost claim.
+- **Cancellation**: a queued job is cancelled at once. For a running job the API
+  sets a flag, the heartbeat sees it, FFmpeg is terminated and the job ends
+  CANCELLED with nothing published.
+- **Failures** are classified. Transient ones (storage, FFmpeg killed by a
+  signal, unexpected exceptions) are retried up to `FORGE_JOB_MAX_ATTEMPTS` with
+  backoff. Permanent ones (invalid input, failed verification, timeout) fail the
+  job with a client-safe code and message; the diagnostics go to `job_events`.
+- **Timeouts**: each attempt has a wall-clock budget enforced by the worker,
+  with RQ's own timeout as a backstop.
+- **Worker loss**: a job whose heartbeat stops is requeued or failed by the
+  maintenance pass that every worker runs.
+- **Cleanup**: the scratch directory is always removed. An output that was
+  stored but could not be attached to its job is deleted.
 
-### Gateway routes the HTTP client expects
+On macOS the worker runs jobs in-process (RQ `SimpleWorker`); on Linux it uses
+the forking worker. `FORGE_WORKER_CLASS` overrides the choice.
 
-| Method   | Path                    | Returns             | `EnhancementApi` method |
-| -------- | ----------------------- | ------------------- | ----------------------- |
-| `POST`   | `/v1/videos`            | `UploadedVideo`     | `uploadVideo`           |
-| `POST`   | `/v1/jobs`              | `EnhancementJob`    | `createJob`             |
-| `GET`    | `/v1/jobs`              | `EnhancementJob[]`  | `listJobs`              |
-| `GET`    | `/v1/jobs/{id}`         | `EnhancementJob`    | `getJob`, `watchJob`    |
-| `POST`   | `/v1/jobs/{id}/cancel`  | `EnhancementJob`    | `cancelJob`             |
-| `GET`    | `/v1/jobs/{id}/result`  | `EnhancementResult` | `getResult` (404 = none) |
-| `DELETE` | `/v1/jobs/{id}`         | `204`               | `deleteJob`             |
+### Processing engines
 
-Errors use the `APIError` shape: `{ code, message, status?, retryable?, details? }`.
+`processing/base.py` defines `EnhancementEngine`: `validate_input`, `prepare`,
+`process`, `finalize`, `cancel`, with progress and stage changes reported
+through an `EngineContext`. An engine knows nothing about HTTP, the database,
+the queue or storage.
 
-`watchJob` currently polls `GET /v1/jobs/{id}` every 1.5 s. Replacing it with SSE or
-a WebSocket is a change inside `HttpEnhancementClient` only.
+**`FFmpegStandardEngine`** runs in one pass:
 
-### Work required to connect the backend, in priority order
+```text
+decode ─> hqdn3d ─> scale 2× (Lanczos) ─> [unsharp] ─> libx264 CRF 18, yuv420p, +faststart
+audio: stream-copied when the codec fits MP4, otherwise re-encoded to AAC
+```
 
-1. **Gateway + job service with the route table above**, returning the types in
-   `src/types/enhancement.ts`. Generating those types from the FastAPI OpenAPI
-   schema would remove the risk of drift.
-2. **Upload path.** Decide between proxying through the gateway (what
-   `uploadVideo` does today) and presigned direct-to-storage uploads. Presigned is
-   the better fit for 100 MB files; it changes `uploadVideo` only.
-3. **Server-side validation** mirroring `lib/config/limits.ts` (FFmpeg probe).
-   Browser checks are a convenience, not a control.
-4. **GPU worker** that reports the five stages in `features/enhancement/stages.ts`
-   (`validating`, `preparing`, `enhancing`, `encoding`, `finalizing`) with
-   `stageProgress` and `overall`. The Studio and Dashboard already render them.
-5. **Results.** Populate `EnhancementJob.result` with signed `originalUrl` and
-   `outputUrl`. The result panel, comparison player and download buttons switch on
-   automatically when it is non-null.
-6. **Queue routing by VRAM** (8 GB vs 16 GB) so jobs that will not fit on the
-   4060 Ti go to the 3080. Invisible to the frontend.
-7. **Authentication.** The HTTP client already sends credentials; add sign-in, a
-   session, and per-user scoping of `listJobs`.
-8. **Push progress** (SSE/WebSocket) in place of polling.
-9. **Set `NEXT_PUBLIC_FORGE_API_URL`** and run the Studio against it. Then delete
-   or dev-gate the demo client, and remove the demo banners, which key off
-   `IS_DEMO_MODE` and `job.simulated`.
-10. **Pricing and credits**, once the above is measured on real hardware.
+| Preset | Noise reduction (`hqdn3d`) | Sharpening (`unsharp`) |
+| --- | --- | --- |
+| `balanced` | `2:1.5:3:2.25` | `5:5:0.4` |
+| `detail` | `1:0.75:2:1.5` | `5:5:0.8` |
+| `denoise` | `4:3:6:4.5` | none |
+
+Because filtering and encoding happen in one pass, this engine reports
+VALIDATING → PROCESSING → FINALIZING and has no ENCODING stage. Splitting them to
+match a status name would have meant reporting a stage that does not exist.
+
+**`AIEnhancementEngine`** — the adapter for a real model. With no
+`InferenceBackend` configured it is unavailable, and the API refuses jobs for it.
+Its frame pipeline (decode → backend → lossless intermediate → encode with the
+original audio) is implemented and tested with a test double. No model ships.
+See [`docs/GPU_INTEGRATION.md`](docs/GPU_INTEGRATION.md).
+
+**Output verification** (`processing/verify.py`) applies to every engine. The
+file must exist, be a readable MP4, be H.264 at exactly the requested
+dimensions, match the input's duration within tolerance, keep audio if and only
+if the input had it, and decode completely without error. The original is kept
+untouched; a failed job publishes nothing.
+
+### Storage
+
+`services/storage.py` exposes `put_file`, `fetch_to`, `open_range`, `size`,
+`delete`, `iter_keys`. `LocalStorage` writes under a private directory that no
+web server exposes; `S3Storage` targets any S3-compatible bucket. Keys are
+random, validated against a strict pattern, and resolved paths must stay inside
+the storage root. A complete job has been run with the API and the worker
+sharing only a bucket.
+
+### Monitoring
+
+- `GET /api/v1/health`: database, queue, storage and FFprobe checks, queue depth,
+  and online workers with their engines and GPUs. `degraded` means work is
+  accepted but nothing will process it.
+- Logs are JSON lines with identifiers and measurements: no file names, cookies
+  or signed URLs. The access log records the path without its query string.
+- `job_events` records each transition with attempt and worker. A completed job
+  records queue wait, processing time, input duration and output size, which is
+  what a cost-per-minute calculation needs.
+
+### Multiple workers and the two GPUs
+
+Standard workers consume the CPU queue. AI restoration has a dedicated engine queue. Gameplay workers subscribe to queues for their qualified dimensions and scale, then recheck capacity before claiming. Multi-host workers need shared private storage. Each worker process handles one job at a time. See the [native worker qualification procedure](interpolation/README.md).
+
+### Billing and `$FORGE`
+
+Not implemented, and no schema or code anticipates it. The processing pipeline
+has no notion of credits or payment, so adding them later cannot change how a
+video is processed. The Ecosystem page and its planned-token disclosures are
+unchanged in substance.
 
 ## Testing
 
-`npm test` runs 47 unit tests:
+Three layers. Counts and results are in [`README.md`](README.md).
 
-- `features/upload/validation.test.ts` — every limit, boundary values, portrait
-  clips, codec warning.
-- `features/upload/mp4.test.ts` — the container reader against synthetic boxes,
-  including multi-track files and garbage input.
-- `features/enhancement/enhancement.test.ts` — output dimensions and phase derivation.
-- `lib/mock/demo-client.test.ts` — stage order, monotonic progress, cancel, the
-  requested-failure path, persistence across "reloads", timer cleanup, and the
-  `JobStore` on top of it. Asserts that a completed demo job still has no result.
-
-The browser pass is recorded in `README.md`.
+- **Vitest** (`src/**/*.test.ts`): upload validation, the MP4 reader, phase
+  derivation, the demo client, the wire mapping, the HTTP client and
+  `JobStore.submit`.
+- **pytest** (`backend/tests`): runs real FFmpeg on generated clips. Uploads and
+  validation, job API and access control, the full pipeline (including cancel,
+  retry, timeout, verification failure, lost claim), database integrity and
+  concurrency, migrations, retention and recovery, storage and signing, and the
+  AI adapter. Hermetic by default (SQLite, in-memory Redis); the same suite runs
+  against PostgreSQL and an S3-compatible store when pointed at them.
+- **Playwright** (`e2e/`): drives Chromium through the Studio and Dashboard
+  against the running stack, and checks the downloaded file with FFprobe.

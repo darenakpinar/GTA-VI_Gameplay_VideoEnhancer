@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import {
   AlertTriangle,
   Columns2,
+  Download,
   Maximize2,
   Minimize2,
   Pause,
@@ -34,9 +35,21 @@ export interface VideoComparisonProps {
   /** Persistent note rendered on the stage, e.g. to mark an illustrative sample. */
   badge?: string;
   loop?: boolean;
+  /** Play a muted preview only while its stage is visible and motion is allowed. */
+  autoPlayWhenVisible?: boolean;
+  /** Hide the transport and source metadata for an inline preview. */
+  stageOnly?: boolean;
   /** Set false for silent sources to hide the mute control. */
   hasAudio?: boolean;
   defaultMode?: ComparisonMode;
+  /**
+   * How the right-hand video was produced, in the backend's own words, e.g.
+   * "Standard Enhancement · FFmpeg (conventional, not AI)". Shown with the
+   * measured resolutions so the comparison never implies more than was done.
+   */
+  processing?: string;
+  /** Adds a download button for the processed file to the transport. */
+  download?: { href: string; fileName: string };
   className?: string;
 }
 
@@ -47,6 +60,7 @@ interface MediaInfo {
 }
 
 const DRIFT_TOLERANCE_S = 0.08;
+const AUTOPLAY_VISIBILITY = 0.25;
 const MEDIA_EVENTS = ["loadedmetadata", "durationchange", "emptied", "error"] as const;
 
 /**
@@ -89,6 +103,10 @@ function useMediaInfo(ref: React.RefObject<HTMLVideoElement | null>): { info: Me
  * Before/after player. Two <video> elements share one transport: the
  * enhanced video is the clock (and the only audible track) and the original
  * is kept in step with it.
+ *
+ * It plays whatever two URLs it is given: the bundled illustrative pair, or a
+ * real upload next to its real output from the backend. The resolutions under
+ * the stage are read from the decoded videos, not passed in.
  */
 export function VideoComparison({
   original,
@@ -96,8 +114,12 @@ export function VideoComparison({
   aspectRatio = 16 / 9,
   badge,
   loop = true,
+  autoPlayWhenVisible = false,
+  stageOnly = false,
   hasAudio = true,
   defaultMode = "slider",
+  processing,
+  download,
   className,
 }: VideoComparisonProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -105,6 +127,8 @@ export function VideoComparison({
   const originalRef = useRef<HTMLVideoElement>(null);
   const enhancedRef = useRef<HTMLVideoElement>(null);
   const draggingRef = useRef(false);
+  const userPausedRef = useRef(false);
+  const stageVisibleRef = useRef(true);
   const scrubId = useId();
 
   const [mode, setMode] = useState<ComparisonMode>(defaultMode);
@@ -138,7 +162,9 @@ export function VideoComparison({
   }, []);
 
   const toggle = useCallback(() => {
-    if (enhancedRef.current?.paused === false) pause();
+    const wasPlaying = enhancedRef.current?.paused === false;
+    userPausedRef.current = wasPlaying;
+    if (wasPlaying) pause();
     else play();
   }, [pause, play]);
 
@@ -150,6 +176,42 @@ export function VideoComparison({
     follower.currentTime = time;
     setCurrentTime(time);
   }, []);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!autoPlayWhenVisible || !ready || failed || !stage || typeof IntersectionObserver === "undefined") return;
+
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let inView = false;
+
+    const updatePlayback = () => {
+      stageVisibleRef.current = inView && !document.hidden;
+      const master = enhancedRef.current;
+      if (!stageVisibleRef.current) {
+        pause();
+      } else if (!motion.matches && !userPausedRef.current && master?.paused && master.muted) {
+        play();
+      }
+    };
+
+    const onMotionChange = () => {
+      if (motion.matches) pause();
+      else updatePlayback();
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting && entry.intersectionRatio >= AUTOPLAY_VISIBILITY;
+      updatePlayback();
+    }, { threshold: AUTOPLAY_VISIBILITY });
+
+    observer.observe(stage);
+    document.addEventListener("visibilitychange", updatePlayback);
+    motion.addEventListener("change", onMotionChange);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", updatePlayback);
+      motion.removeEventListener("change", onMotionChange);
+    };
+  }, [autoPlayWhenVisible, failed, pause, play, ready]);
 
   // Keep the follower within a few frames of the master while playing.
   useEffect(() => {
@@ -266,9 +328,9 @@ export function VideoComparison({
               originalRef.current?.pause();
             }}
             onWaiting={() => originalRef.current?.pause()}
-            onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+            onTimeUpdate={stageOnly ? undefined : (event) => setCurrentTime(event.currentTarget.currentTime)}
             onEnded={() => {
-              if (loop) {
+              if (loop && !userPausedRef.current && (!autoPlayWhenVisible || stageVisibleRef.current)) {
                 seek(0);
                 play();
               } else {
@@ -307,8 +369,20 @@ export function VideoComparison({
           onClick={toggle}
           disabled={!ready || failed}
           aria-label={playing ? "Pause comparison" : "Play comparison"}
-          className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:ring-4 focus-visible:ring-primary/60 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default"
-        />
+          className="group/playback absolute inset-0 cursor-pointer rounded-2xl focus-visible:ring-4 focus-visible:ring-primary/60 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default"
+        >
+          {stageOnly && ready && !failed && (
+            <span
+              aria-hidden
+              className={cn(
+                "absolute bottom-3 left-3 flex size-8 items-center justify-center rounded-full bg-slate-950/75 text-white",
+                playing && "opacity-0 group-hover/playback:opacity-100 group-focus-visible/playback:opacity-100",
+              )}
+            >
+              {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
+            </span>
+          )}
+        </button>
 
         {slider && ready && !failed && (
           <div
@@ -350,7 +424,7 @@ export function VideoComparison({
         )}
 
         {badge && (
-          <span className="pointer-events-none absolute bottom-3 left-1/2 z-10 max-w-[calc(100%-1.5rem)] -translate-x-1/2 truncate rounded-full bg-lime px-3 py-1.5 font-mono text-[0.65rem] font-semibold tracking-[0.08em] text-lime-950 uppercase shadow-soft">
+          <span className="pointer-events-none absolute bottom-3 left-1/2 z-10 max-w-[calc(100%-1.5rem)] -translate-x-1/2 truncate rounded-full bg-primary px-3 py-1.5 font-mono text-[0.65rem] font-semibold tracking-[0.08em] text-primary-foreground uppercase shadow-soft">
             {badge}
           </span>
         )}
@@ -358,104 +432,118 @@ export function VideoComparison({
         {!ready && !failed && (
           <div
             role="status"
-            className="absolute inset-0 z-20 flex items-center justify-center bg-slate-100 bg-[linear-gradient(110deg,transparent_30%,rgb(255_255_255/0.9)_50%,transparent_70%)] bg-[length:200%_100%] animate-shimmer"
+            className="absolute inset-0 z-20 flex items-center justify-center bg-secondary bg-[linear-gradient(110deg,transparent_30%,var(--color-card)_50%,transparent_70%)] bg-[length:200%_100%] motion-safe:animate-shimmer"
           >
             <span className="text-sm text-muted-foreground">Loading comparison…</span>
           </div>
         )}
 
         {failed && (
-          <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-100 px-6 text-center">
+          <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-secondary px-6 text-center">
             <AlertTriangle className="size-6 text-warning" aria-hidden />
             <p className="text-sm font-medium text-foreground">This comparison could not be loaded.</p>
-            <p className="text-sm text-muted-foreground">One of the two videos failed to load or decode.</p>
+            <p className="text-sm text-muted-foreground">
+              One of the two videos failed to load or decode. Nothing is shown in its place.
+            </p>
           </div>
         )}
       </div>
 
-      {/* Transport */}
-      <div
-        className="mx-auto flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-border-tint bg-card px-3 py-2 shadow-hairline"
-        style={{ width: expanded ? expandedStageWidth : undefined }}
-      >
-        <Button
-          type="button"
-          variant="dark"
-          size="icon"
-          onClick={toggle}
-          disabled={!ready || failed}
-          aria-label={playing ? "Pause" : "Play"}
-          className="rounded-full"
-        >
-          {playing ? <Pause className="fill-current" /> : <Play className="translate-x-px fill-current" />}
-        </Button>
-
-        <div className="flex min-w-40 flex-1 items-center gap-3">
-          <span className="w-9 text-right font-mono text-xs text-slate-600 tabular-nums">
-            {formatTimecode(currentTime)}
-          </span>
-          <label htmlFor={scrubId} className="sr-only">
-            Seek
-          </label>
-          <input
-            id={scrubId}
-            type="range"
-            className="range flex-1"
-            min={0}
-            max={duration || 0}
-            step={0.01}
-            value={Math.min(currentTime, duration || 0)}
-            disabled={!ready || failed}
-            onChange={(event) => seek(Number(event.target.value))}
-            aria-valuetext={`${formatTimecode(currentTime)} of ${formatTimecode(duration)}`}
-            style={{ "--range-fill": `${duration ? (currentTime / duration) * 100 : 0}%` } as React.CSSProperties}
-          />
-          <span className="w-9 font-mono text-xs text-slate-600 tabular-nums">{formatTimecode(duration)}</span>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <div role="group" aria-label="Comparison layout" className="flex rounded-xl bg-secondary p-1">
-            <ModeButton active={slider} onClick={() => setMode("slider")} label="Slider">
-              <SplitSquareHorizontal />
-            </ModeButton>
-            <ModeButton active={!slider} onClick={() => setMode("side-by-side")} label="Side by side">
-              <Columns2 />
-            </ModeButton>
-          </div>
-          {hasAudio && (
+      {!stageOnly && (
+        <>
+          {/* Transport */}
+          <div
+            className="mx-auto flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-border-tint bg-card px-3 py-2 shadow-hairline"
+            style={{ width: expanded ? expandedStageWidth : undefined }}
+          >
             <Button
               type="button"
-              variant="ghost"
+              variant="dark"
               size="icon"
-              onClick={() => setMuted((value) => !value)}
-              aria-label={muted ? "Unmute" : "Mute"}
-              aria-pressed={!muted}
+              onClick={toggle}
+              disabled={!ready || failed}
+              aria-label={playing ? "Pause" : "Play"}
+              className="rounded-full"
             >
-              {muted ? <VolumeX /> : <Volume2 />}
+              {playing ? <Pause className="fill-current" /> : <Play className="translate-x-px fill-current" />}
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={toggleExpanded}
-            aria-label={expanded ? "Exit expanded view" : "Expanded view"}
-            aria-pressed={expanded}
-          >
-            {expanded ? <Minimize2 /> : <Maximize2 />}
-          </Button>
-        </div>
-      </div>
 
-      {/* Source metadata */}
-      <dl
-        className="mx-auto flex w-full flex-wrap gap-x-6 gap-y-1 px-1 font-mono text-xs text-muted-foreground"
-        style={{ width: expanded ? expandedStageWidth : undefined }}
-      >
-        <MetaItem term={originalLabel} value={originalSize ? formatResolution(originalSize.width, originalSize.height) : "—"} />
-        <MetaItem term={enhancedLabel} value={enhancedSize ? formatResolution(enhancedSize.width, enhancedSize.height) : "—"} />
-        <MetaItem term="Length" value={duration ? formatTimecode(duration) : "—"} />
-      </dl>
+            <div className="flex min-w-40 flex-1 items-center gap-3">
+              <span className="w-9 text-right font-mono text-xs text-muted-foreground tabular-nums">
+                {formatTimecode(currentTime)}
+              </span>
+              <label htmlFor={scrubId} className="sr-only">
+                Seek
+              </label>
+              <input
+                id={scrubId}
+                type="range"
+                className="range flex-1"
+                min={0}
+                max={duration || 0}
+                step={0.01}
+                value={Math.min(currentTime, duration || 0)}
+                disabled={!ready || failed}
+                onChange={(event) => seek(Number(event.target.value))}
+                aria-valuetext={`${formatTimecode(currentTime)} of ${formatTimecode(duration)}`}
+                style={{ "--range-fill": `${duration ? (currentTime / duration) * 100 : 0}%` } as React.CSSProperties}
+              />
+              <span className="w-9 font-mono text-xs text-muted-foreground tabular-nums">{formatTimecode(duration)}</span>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <div role="group" aria-label="Comparison layout" className="flex rounded-xl bg-secondary p-1">
+                <ModeButton active={slider} onClick={() => setMode("slider")} label="Slider">
+                  <SplitSquareHorizontal />
+                </ModeButton>
+                <ModeButton active={!slider} onClick={() => setMode("side-by-side")} label="Side by side">
+                  <Columns2 />
+                </ModeButton>
+              </div>
+              {hasAudio && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setMuted((value) => !value)}
+                  aria-label={muted ? "Unmute" : "Mute"}
+                  aria-pressed={!muted}
+                >
+                  {muted ? <VolumeX /> : <Volume2 />}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={toggleExpanded}
+                aria-label={expanded ? "Exit expanded view" : "Expanded view"}
+                aria-pressed={expanded}
+              >
+                {expanded ? <Minimize2 /> : <Maximize2 />}
+              </Button>
+              {download && (
+                <Button asChild variant="ghost" size="icon">
+                  <a href={download.href} download={download.fileName} aria-label={`Download ${enhancedLabel} video`}>
+                    <Download />
+                  </a>
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Source metadata */}
+          <dl
+            className="mx-auto flex w-full flex-wrap gap-x-6 gap-y-1 px-1 font-mono text-xs text-muted-foreground"
+            style={{ width: expanded ? expandedStageWidth : undefined }}
+          >
+            <MetaItem term={originalLabel} value={originalSize ? formatResolution(originalSize.width, originalSize.height) : "—"} />
+            <MetaItem term={enhancedLabel} value={enhancedSize ? formatResolution(enhancedSize.width, enhancedSize.height) : "—"} />
+            <MetaItem term="Length" value={duration ? formatTimecode(duration) : "—"} />
+            {processing && <MetaItem term="Processing" value={processing} />}
+          </dl>
+        </>
+      )}
     </div>
   );
 }
@@ -493,7 +581,7 @@ function ModeButton({
       title={label}
       className={cn(
         "flex size-8 cursor-pointer items-center justify-center rounded-lg transition-colors [&_svg]:size-4",
-        active ? "bg-card text-primary shadow-hairline" : "text-slate-500 hover:text-foreground",
+        active ? "bg-card text-primary shadow-hairline" : "text-muted-foreground hover:text-foreground",
       )}
     >
       {children}
@@ -505,7 +593,7 @@ function MetaItem({ term, value }: { term: string; value: string }) {
   return (
     <div className="flex gap-2">
       <dt>{term}</dt>
-      <dd className="text-slate-700 tabular-nums">{value}</dd>
+      <dd className="text-foreground tabular-nums">{value}</dd>
     </div>
   );
 }

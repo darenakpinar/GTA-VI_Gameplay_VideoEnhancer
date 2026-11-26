@@ -1,4 +1,4 @@
-import { API_BASE_URL } from "@/lib/config/site";
+import { API_BASE_URL, browserApiUrl } from "@/lib/config/site";
 import { DemoEnhancementClient } from "@/lib/mock/demo-client";
 import type { EnhancementApi } from "./client";
 import { HttpEnhancementClient } from "./http-client";
@@ -12,7 +12,10 @@ let instance: EnhancementApi | null = null;
  * Set NEXT_PUBLIC_FORGE_API_URL to switch from the demo service to the gateway.
  */
 export function getEnhancementApi(): EnhancementApi {
-  instance ??= API_BASE_URL ? new HttpEnhancementClient(API_BASE_URL) : new DemoEnhancementClient();
+  if (!instance) {
+    const url = browserApiUrl();
+    instance = url ? new HttpEnhancementClient(url) : new DemoEnhancementClient();
+  }
   return instance;
 }
 

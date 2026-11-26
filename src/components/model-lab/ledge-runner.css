@@ -1,0 +1,20 @@
+.ledge-runner { position: fixed; z-index: 15; top: 0; left: 0; pointer-events: none; visibility: hidden; --facing: 1; --stride: .46s; }
+.ledge-creature { position: absolute; width: 34px; height: 43px; bottom: 0; left: -17px; transform: scaleX(var(--facing)); transform-origin: bottom; filter: drop-shadow(0 2px 2px #08050c99); }
+.ledge-body, .ledge-foot, .ledge-arm, .ledge-head { position: absolute; background: linear-gradient(130deg,#60606a -15%,#27272f 38%,#121117 78%); border: 1px solid #807b8982; }
+.ledge-body { width: 17px; height: 17px; left: 8px; bottom: 4px; border-radius: 6px; }
+.ledge-foot { width: 10px; height: 11px; border-radius: 65% 65% 45% 45%; left: 10px; bottom: 0; transform-origin: 50% 10%; animation: ledge-stride var(--stride) ease-in-out infinite alternate; }
+.ledge-foot.rear { left: 17px; animation-direction: alternate-reverse; }
+.ledge-arm { width: 6px; height: 12px; left: 7px; bottom: 6px; border-radius: 8px; animation: ledge-stride var(--stride) ease-in-out infinite alternate-reverse; }
+.ledge-head { width: 30px; height: 24px; bottom: 14px; left: 2px; border-radius: 9px; box-shadow: inset 1px 1px 1px #d4ccdf57; animation: ledge-nod var(--stride) ease-in-out infinite alternate; }
+.ledge-head::before { content: ""; position: absolute; width: 2px; height: 5px; left: 7px; top: -5px; background: #8c8290; }
+.ledge-head::after { content: ""; position: absolute; left: 5px; top: -7px; width: 5px; height: 5px; border-radius: 50%; background: #e9bfff; box-shadow: 0 0 5px #d697ff; }
+.ledge-face { position: absolute; inset: 3px 1px 3px 6px; border: 1px solid #494650; border-radius: 6px; background: linear-gradient(155deg,#28272e,#0b0c11 64%); }
+.ledge-face::before,.ledge-face::after { content: ""; position: absolute; top: 6px; left: 5px; width: 3px; height: 4px; border-radius: 1px; background: #f6fff4; box-shadow: 0 0 3px #edffec88; }
+.ledge-face::after { left: 13px; }
+.ledge-runner[data-pose="run"] { --stride: .15s; }
+.ledge-runner[data-pose="run"] .ledge-creature { transform: scaleX(var(--facing)) rotate(10deg); }
+.ledge-runner[data-pose="crawl"] .ledge-creature { transform: scaleX(var(--facing)) rotate(28deg) scaleY(.72); }
+.ledge-runner[data-pose="jump"] .ledge-creature { transform: scaleX(var(--facing)) rotate(-13deg); }
+@keyframes ledge-stride { from { transform: rotate(-26deg); } to { transform: rotate(26deg); } }
+@keyframes ledge-nod { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(1.5px) rotate(3deg); } }
+@media (prefers-reduced-motion: reduce) { .ledge-runner { display: none; } }

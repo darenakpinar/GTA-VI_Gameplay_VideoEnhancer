@@ -1,0 +1,96 @@
+"""A single-use, origin-bound sign-in message links a wallet to a guest session."""
+
+import secrets
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
+
+from eth_account import Account
+from eth_account.messages import encode_defunct
+from eth_keys.exceptions import BadSignature
+from eth_utils import to_checksum_address
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, Field
+
+from app.core.errors import ApiError
+from app.services.holder_access import (
+    VERIFICATION_TTL_SECONDS,
+    check_balance,
+    configured,
+    require_configuration,
+    verification_key,
+)
+
+from .deps import OptionalOwner, RedisDep, RequiredOwner, SettingsDep, limit
+
+router = APIRouter(prefix="/wallet", tags=["holder access"])
+
+
+class WalletAddress(BaseModel):
+    address: str = Field(pattern=r"^0x[0-9a-fA-F]{40}$")
+
+
+class WalletProof(WalletAddress):
+    signature: str = Field(pattern=r"^0x[0-9a-fA-F]{130}$")
+
+
+@router.get("/policy")
+def policy(settings: SettingsDep) -> dict:
+    return {
+        "enabled": configured(settings),
+        "chainId": settings.holder_chain_id,
+        "tokenAddress": settings.holder_token_address,
+        "minimum": str(settings.holder_min_tokens) if settings.holder_min_tokens else None,
+    }
+
+
+@router.get("/status")
+def status(response: Response, owner: OptionalOwner, redis: RedisDep, settings: SettingsDep) -> dict:
+    """Read the current guest session's proof without creating a session."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if owner is not None and configured(settings):
+        key = verification_key(owner)
+        with redis.pipeline() as pipe:
+            address, ttl_ms = pipe.get(key).pttl(key).execute()
+        if address and ttl_ms > 0:
+            return {"address": address, "expiresInMs": ttl_ms}
+    return {"address": None, "expiresInMs": 0}
+
+
+@router.post("/challenge")
+def challenge(
+    body: WalletAddress, request: Request, owner: RequiredOwner, redis: RedisDep, settings: SettingsDep
+) -> dict:
+    require_configuration(settings)
+    limit(request, "wallet", str(owner), settings.job_rate_limit)
+    origin = request.headers.get("origin", "")
+    if origin not in settings.cors_origin_list:
+        raise ApiError(403, "ORIGIN_INVALID", "Open FORGE to connect your wallet.")
+    address = to_checksum_address(body.address)
+    now = datetime.now(UTC)
+    message = (
+        f"{urlsplit(origin).netloc} wants you to sign in with your Ethereum account:\n{address}\n\n"
+        f"Verify wallet ownership for FORGE clip exports. This signature authorizes no token transfers.\n\n"
+        f"URI: {origin}\nVersion: 1\nChain ID: {settings.holder_chain_id}\nNonce: {secrets.token_hex(16)}\n"
+        f"Issued At: {now.isoformat()}\nExpiration Time: {(now + timedelta(minutes=5)).isoformat()}"
+    )
+    redis.setex(f"forge:challenge:{owner}:{address}", 300, message)
+    return {"message": message}
+
+
+@router.post("/verify")
+def verify(body: WalletProof, request: Request, owner: RequiredOwner, redis: RedisDep, settings: SettingsDep) -> dict:
+    require_configuration(settings)
+    limit(request, "wallet", str(owner), settings.job_rate_limit)
+    address = to_checksum_address(body.address)
+    message = redis.getdel(f"forge:challenge:{owner}:{address}")
+    if not message:
+        raise ApiError(403, "CHALLENGE_EXPIRED", "Request a new wallet signature.")
+    try:
+        signer = Account.recover_message(encode_defunct(primitive=message), signature=body.signature)
+    except (ValueError, TypeError, BadSignature) as exc:
+        raise ApiError(403, "INVALID_SIGNATURE", "Wallet ownership could not be verified.") from exc
+    if signer != address:
+        raise ApiError(403, "INVALID_SIGNATURE", "Wallet ownership could not be verified.")
+    check_balance(settings, address)
+    redis.setex(verification_key(owner), VERIFICATION_TTL_SECONDS, address)
+    return {"verified": True, "address": address, "expiresInMs": VERIFICATION_TTL_SECONDS * 1000}

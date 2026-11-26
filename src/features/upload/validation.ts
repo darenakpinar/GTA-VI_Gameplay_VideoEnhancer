@@ -1,4 +1,4 @@
-import { UPLOAD_LIMITS } from "@/lib/config/limits";
+import { supportsGameplayUpscaling, UPLOAD_LIMITS } from "@/lib/config/limits";
 import { formatBytes, formatCodec, formatDuration, formatResolution } from "@/lib/format";
 import type { VideoMetadata } from "@/types/enhancement";
 
@@ -9,6 +9,7 @@ export type ValidationCode =
   | "UNREADABLE"
   | "DURATION_TOO_LONG"
   | "RESOLUTION_TOO_LARGE"
+  | "CODEC_NOT_SUPPORTED"
   | "CODEC_NOT_PREFERRED";
 
 export interface ValidationIssue {
@@ -53,8 +54,18 @@ export function validateFile(file: Pick<File, "name" | "type" | "size">): Valida
   return [];
 }
 
+export interface MetadataRules {
+  gameplay?: boolean;
+  /**
+   * The backend only accepts H.264, so against a real backend another codec
+   * is an error. In demo mode nothing is processed and it stays a warning.
+   */
+  requireH264?: boolean;
+  qualifiedSizes?: readonly { width: number; height: number }[];
+}
+
 /** Checks that need the inspected metadata. */
-export function validateMetadata(metadata: VideoMetadata): ValidationIssue[] {
+export function validateMetadata(metadata: VideoMetadata, rules: MetadataRules = {}): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const { duration, width, height, codec } = metadata;
 
@@ -70,7 +81,9 @@ export function validateMetadata(metadata: VideoMetadata): ValidationIssue[] {
 
   const longEdge = Math.max(width, height);
   const shortEdge = Math.min(width, height);
-  if (longEdge > UPLOAD_LIMITS.maxLongEdge || shortEdge > UPLOAD_LIMITS.maxShortEdge) {
+  const qualified = (rules.gameplay && supportsGameplayUpscaling(width, height)) ||
+    rules.qualifiedSizes?.some((size) => size.width === width && size.height === height);
+  if (!qualified && (longEdge > UPLOAD_LIMITS.maxLongEdge || shortEdge > UPLOAD_LIMITS.maxShortEdge)) {
     issues.push({
       code: "RESOLUTION_TOO_LARGE",
       severity: "error",
@@ -79,7 +92,14 @@ export function validateMetadata(metadata: VideoMetadata): ValidationIssue[] {
     });
   }
 
-  if (codec && !UPLOAD_LIMITS.preferredCodecs.includes(codec)) {
+  if (codec && !UPLOAD_LIMITS.preferredCodecs.includes(codec) && rules.requireH264) {
+    issues.push({
+      code: "CODEC_NOT_SUPPORTED",
+      severity: "error",
+      title: "Codec is not H.264",
+      message: `This clip is encoded as ${formatCodec(codec)}. ClipRescue currently processes H.264 video only.`,
+    });
+  } else if (codec && !UPLOAD_LIMITS.preferredCodecs.includes(codec)) {
     issues.push({
       code: "CODEC_NOT_PREFERRED",
       severity: "warning",

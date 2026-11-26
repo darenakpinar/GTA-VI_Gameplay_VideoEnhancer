@@ -40,3 +40,17 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# backend (Python)
+/backend/.venv/
+/backend/var/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# end-to-end tests
+/test-results/
+/playwright-report/
+/e2e/.fixtures/
+/public/browser-gpu/vendor/

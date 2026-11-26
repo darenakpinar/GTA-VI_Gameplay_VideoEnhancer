@@ -7,10 +7,16 @@ import { isActive } from "@/types/enhancement";
  * The Studio's workflow states. PROCESSING and COMPLETE are presented as
  * DEMO_PROCESSING / DEMO_COMPLETE whenever the job is simulated.
  */
-export type StudioPhase = "IDLE" | "FILE_SELECTED" | "READY" | "PROCESSING" | "COMPLETE" | "ERROR";
+export type StudioPhase = "IDLE" | "FILE_SELECTED" | "READY" | "UPLOADING" | "PROCESSING" | "COMPLETE" | "ERROR";
 
-export function deriveStudioPhase(inspection: Inspection | null, job: EnhancementJob | null): StudioPhase {
+export function deriveStudioPhase(
+  inspection: Inspection | null,
+  job: EnhancementJob | null,
+  /** True while the source file is being sent to the backend. */
+  uploading = false,
+): StudioPhase {
   if (!inspection) return "IDLE";
+  if (uploading) return "UPLOADING";
   if (job) {
     if (isActive(job)) return "PROCESSING";
     if (job.status === "completed") return "COMPLETE";

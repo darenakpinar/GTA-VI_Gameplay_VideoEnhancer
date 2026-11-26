@@ -17,6 +17,8 @@ import { Reveal } from "@/components/layout/reveal";
 import { PageHero, SectionHeader } from "@/components/layout/section";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
+import { FREE_CLIP_SECONDS } from "@/lib/config/limits";
+import { API_BASE_URL } from "@/lib/config/site";
 
 export const metadata: Metadata = {
   title: "Ecosystem",
@@ -80,8 +82,8 @@ const VISION: { icon: typeof Film; title: string; body: string; status: string; 
 
 const UTILITY = [
   {
-    title: "Paying for enhancement",
-    body: "Using $FORGE as one way to purchase enhancement services.",
+    title: "Longer clip exports",
+    body: `A verified wallet holding the minimum FORGE balance qualifies for exports longer than ${FREE_CLIP_SECONDS} seconds.`,
   },
   {
     title: "Premium ecosystem features",
@@ -103,22 +105,33 @@ const UTILITY = [
 
 const NOT_TODAY = [
   "No token has been issued, and there is no sale, presale or airdrop.",
-  "This site has no wallet connection, staking, trading or purchase features.",
+  "Holder access uses a wallet signature and a read-only balance check.",
   "There is no price, supply, market cap or holder data, because none exists.",
   "$FORGE is not an investment product. We make no promise of appreciation or returns.",
 ] as const;
 
-const TODAY = [
-  "ClipRescue Studio with local upload, validation and metadata inspection",
-  "Enhancement presets and output-size calculation",
-  "A simulated, clearly labeled processing walkthrough",
-  "A before/after comparison player with an illustrative sample",
-  "A dashboard of your local demo runs",
-] as const;
+/** True when a processing backend is configured; false in demo mode. Known at build time. */
+const LIVE = API_BASE_URL !== null;
+
+const TODAY = LIVE
+  ? ([
+      "ClipRescue Studio with upload, server-side validation and metadata inspection",
+      "Standard Enhancement: conventional FFmpeg noise reduction and 2× scaling (not AI)",
+      "A job queue with real status, cancellation and verified outputs",
+      "A before/after comparison player for your own original and result",
+      "A dashboard of your jobs, with downloads while files are kept",
+    ] as const)
+  : ([
+      "ClipRescue Studio with local upload, validation and metadata inspection",
+      "Enhancement presets and output-size calculation",
+      "A simulated, clearly labeled processing walkthrough",
+      "A before/after comparison player with an illustrative sample",
+      "A dashboard of your local demo runs",
+    ] as const);
 
 const LATER = [
   "Real AI enhancement on dedicated GPU servers",
-  "Accounts, plans and credit-based pricing",
+  "Wallet-based holder access for longer exports",
   "A public API for media processing",
   "Additional products beyond video",
   "$FORGE and any token-based functionality",
@@ -129,20 +142,22 @@ const PHASES = [
     label: "Phase 1",
     title: "Product foundation",
     body: "The ClipRescue interface, design system and backend contracts, running in demo mode.",
-    status: "Current",
-    tone: "blue" as Tone,
+    status: LIVE ? "Done" : "Current",
+    tone: (LIVE ? "green" : "blue") as Tone,
   },
   {
     label: "Phase 2",
     title: "GPU enhancement backend",
-    body: "Restoration models running on FORGE-owned GPU servers, connected to the Studio.",
-    status: "Next",
+    body: LIVE
+      ? "The processing backend is connected: uploads, a job queue and conventional FFmpeg processing work today. Restoration models on FORGE-owned GPU servers are the remaining step."
+      : "Restoration models running on FORGE-owned GPU servers, connected to the Studio.",
+    status: LIVE ? "In progress" : "Next",
     tone: "cyan" as Tone,
   },
   {
     label: "Phase 3",
     title: "Accounts, pricing and API",
-    body: "Sign-in, plans and credits, and programmatic access.",
+    body: "Wallet verification for longer exports and programmatic access.",
     status: "Planned",
     tone: "neutral" as Tone,
   },
@@ -185,7 +200,7 @@ export default function EcosystemPage() {
             </StatusPill>
             <ul className="mt-5 flex flex-col gap-3">
               {TODAY.map((item) => (
-                <li key={item} className="flex gap-3 text-sm leading-relaxed text-slate-700">
+                <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
                   <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
                   {item}
                 </li>
@@ -198,7 +213,7 @@ export default function EcosystemPage() {
             </StatusPill>
             <ul className="mt-5 flex flex-col gap-3">
               {LATER.map((item) => (
-                <li key={item} className="flex gap-3 text-sm leading-relaxed text-slate-700">
+                <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
                   <CircleDashed aria-hidden className="mt-0.5 size-4 shrink-0 text-slate-400" />
                   {item}
                 </li>
@@ -255,7 +270,7 @@ export default function EcosystemPage() {
                 <h3 className="text-sm font-semibold text-foreground">To be clear about today</h3>
                 <ul className="mt-4 flex flex-col gap-3">
                   {NOT_TODAY.map((item) => (
-                    <li key={item} className="flex gap-3 text-sm leading-relaxed text-slate-700">
+                    <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
                       <Minus aria-hidden className="mt-0.5 size-4 shrink-0 text-slate-400" />
                       {item}
                     </li>
@@ -320,7 +335,7 @@ export default function EcosystemPage() {
           <div>
             <h2 className="text-xl font-semibold tracking-tight text-foreground">See what exists today</h2>
             <p className="mt-1.5 text-sm text-muted-foreground">
-              The ClipRescue Studio is open in demo mode.
+              {LIVE ? "The ClipRescue Studio is open, running Standard Enhancement." : "The ClipRescue Studio is open in demo mode."}
             </p>
           </div>
           <Button asChild size="lg">

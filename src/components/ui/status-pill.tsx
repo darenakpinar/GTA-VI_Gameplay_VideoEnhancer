@@ -11,13 +11,13 @@ const pillVariants = cva(
   {
     variants: {
       tone: {
-        neutral: "border-border bg-secondary text-slate-600",
+        neutral: "border-border bg-secondary text-muted-foreground",
         blue: "border-primary/20 bg-accent text-accent-foreground",
-        cyan: "border-cyan/30 bg-cyan/10 text-cyan-800",
-        lime: "border-lime-500/40 bg-lime/30 text-lime-950",
-        amber: "border-amber-300/70 bg-amber-50 text-amber-800",
-        green: "border-emerald-300/70 bg-emerald-50 text-emerald-800",
-        red: "border-red-300/70 bg-red-50 text-red-700",
+        cyan: "border-cyan/30 bg-cyan/10 text-cyan",
+        accent: "border-primary/40 bg-primary/30 text-accent-foreground",
+        amber: "border-amber-400/35 bg-amber-950/45 text-amber-200",
+        green: "border-emerald-400/35 bg-emerald-950/45 text-emerald-200",
+        red: "border-red-400/30 bg-red-950/40 text-red-300",
         dark: "border-transparent bg-graphite text-white",
       },
     },

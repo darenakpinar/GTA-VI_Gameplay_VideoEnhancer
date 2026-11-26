@@ -20,3 +20,25 @@ export const DEMO_PAIR = {
   disclosure:
     "Both sides come from one procedurally generated clip. The left is a downscaled, noisy, heavily compressed copy; the right is the clean master it was made from. It illustrates the kind of gap ClipRescue is being built to close. It is not output from our models.",
 } as const;
+
+/** Each poster is frame zero of its corresponding silent comparison loop. */
+function drivingScene(name: string, title: string) {
+  const base = `/gameplay/${name}`;
+  return {
+    title,
+    original: {
+      src: `${base}-source.mp4`,
+      poster: `${base}-source.webp`,
+      label: "Degraded copy",
+    },
+    reference: {
+      src: `${base}-reference.mp4`,
+      poster: `${base}-reference.webp`,
+      label: "Clean reference",
+    },
+    badge: "Illustrative scene",
+  };
+}
+
+export const BOULEVARD_PAIR = drivingScene("boulevard", "Compare the coastal driving scene");
+export const BRIGHTWATER_PAIR = drivingScene("brightwater", "Compare the Brightwater Causeway scene");

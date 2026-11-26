@@ -1,0 +1,137 @@
+.lab-visual,
+.lab-visual-canvas,
+.lab-visual-blueprint {
+  width: 100%;
+  height: 100%;
+}
+
+.lab-visual {
+  position: relative;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lab-visual-canvas,
+.lab-visual-blueprint {
+  position: absolute;
+  inset: 0;
+}
+
+.lab-visual-canvas[data-ready="false"] {
+  opacity: 0;
+}
+
+.lab-visual-blueprint {
+  display: grid;
+  place-items: center;
+  perspective: 650px;
+  background: radial-gradient(ellipse at 48% 66%, #17263873, transparent 65%);
+}
+
+.lab-visual-deck {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(0.45rem, 1.5vw, 1rem);
+  width: min(77%, 32rem);
+  aspect-ratio: 1.2;
+  padding: clamp(0.45rem, 1.5vw, 1rem);
+  border: 1px solid #344155;
+  border-radius: 1.1rem;
+  transform: rotateX(26deg) rotateZ(-7deg);
+  background: #151d28;
+  box-shadow: 0 13px 0 #10161f, 0 28px 38px #0009, inset 0 0 0 3px #101721;
+}
+
+.lab-visual-station {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  align-content: end;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--station-color) 25%, #1f2b3a);
+  background:
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--station-color) 16%, transparent), transparent 74%),
+    repeating-linear-gradient(90deg, #ffffff06 0 1px, transparent 1px 11px),
+    repeating-linear-gradient(0deg, #ffffff06 0 1px, transparent 1px 11px),
+    #111923;
+}
+
+.lab-visual-station[data-active="true"] {
+  border-color: var(--station-color);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--station-color) 22%, transparent);
+}
+
+.lab-visual-label {
+  position: relative;
+  z-index: 1;
+  padding: 0.25em 0.5em;
+  font-size: clamp(0.5rem, 1.5vw, 0.8rem);
+  font-weight: 700;
+  color: var(--station-color);
+  text-align: center;
+  background: #0e1520c9;
+}
+
+.lab-visual-machine {
+  position: absolute;
+  top: 21%;
+  left: 43%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 10%;
+  width: 40%;
+  height: 42%;
+  border: 1px solid color-mix(in srgb, var(--station-color) 52%, #142032);
+  border-radius: 0.3rem;
+  background: linear-gradient(135deg, #31495d, #15202e 76%);
+  box-shadow: 0 7px 0 #0a111b, 0 12px 6px #0008;
+}
+
+.lab-visual-machine i {
+  display: block;
+  width: 62%;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--station-color);
+  box-shadow: 0 0 6px var(--station-color);
+  opacity: 0.75;
+}
+
+.lab-visual-machine[data-station="0"] { transform: skewY(-8deg); }
+.lab-visual-machine[data-station="1"] { border-radius: 0.18rem; width: 32%; height: 53%; top: 14%; }
+.lab-visual-machine[data-station="2"] { transform: skewY(-9deg) rotate(10deg); height: 31%; top: 29%; }
+.lab-visual-machine[data-station="3"] { transform: skewY(8deg); }
+
+.lab-visual-robot {
+  position: absolute;
+  top: 36%;
+  left: 15%;
+  display: grid;
+  justify-items: center;
+  width: 25%;
+  height: 38%;
+  transform: rotate(-2deg);
+}
+
+.lab-visual-robot i,
+.lab-visual-robot b {
+  position: relative;
+  display: block;
+  border-radius: 0.28rem;
+  background: linear-gradient(143deg, #edf6ff, #7d90a9 78%);
+  box-shadow: 2px 3px 0 #344151;
+}
+
+.lab-visual-robot i { z-index: 1; width: 86%; height: 100%; }
+.lab-visual-robot b { width: 63%; height: 88%; }
+
+.lab-visual-robot i::after {
+  position: absolute;
+  inset: 32% 14%;
+  border-radius: 0.12rem;
+  background: var(--station-color);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--station-color) 56%, transparent);
+  content: "";
+}

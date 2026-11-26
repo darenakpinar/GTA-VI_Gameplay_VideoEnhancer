@@ -1,0 +1,33 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, #201827, #0d0f10 60%);
+  /* Release the page even if hydration or the font request stalls. */
+  animation: dismiss 280ms ease-out 1.8s forwards;
+}
+
+.overlay[data-ready] {
+  animation-delay: 680ms;
+}
+
+.mark {
+  filter: drop-shadow(0 0 14px rgb(213 180 255 / 30%));
+  animation: illuminate 650ms cubic-bezier(.2,.65,.3,1) both;
+}
+
+@keyframes illuminate {
+  from { opacity: .35; transform: scale(.93); clip-path: inset(0 0 85% 0); }
+  to { opacity: 1; transform: scale(1); clip-path: inset(-35%); }
+}
+
+@keyframes dismiss {
+  to { opacity: 0; visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce), print {
+  .overlay { display: none; }
+}

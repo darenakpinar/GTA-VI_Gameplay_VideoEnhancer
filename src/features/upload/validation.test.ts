@@ -23,9 +23,9 @@ describe("validateFile", () => {
     expect(validateFile({ name: "clip.mp4", type: "video/mp4", size: 10 * MB })).toEqual([]);
   });
 
-  it("accepts exactly 100 MB and rejects one byte more", () => {
-    expect(validateFile({ name: "clip.mp4", type: "video/mp4", size: 100 * MB })).toEqual([]);
-    expect(codes(validateFile({ name: "clip.mp4", type: "video/mp4", size: 100 * MB + 1 }))).toEqual([
+  it("accepts exactly 300 MB and rejects one byte more", () => {
+    expect(validateFile({ name: "clip.mp4", type: "video/mp4", size: 300 * MB })).toEqual([]);
+    expect(codes(validateFile({ name: "clip.mp4", type: "video/mp4", size: 300 * MB + 1 }))).toEqual([
       "FILE_TOO_LARGE",
     ]);
   });
@@ -87,4 +87,38 @@ describe("validateMetadata", () => {
   it("stays quiet when the codec could not be read", () => {
     expect(validateMetadata(metadata({ codec: null }))).toEqual([]);
   });
+});
+
+describe("validateMetadata against a real backend", () => {
+  const hevc: VideoMetadata = {
+    fileName: "clip.mp4",
+    fileSize: 1000,
+    mimeType: "video/mp4",
+    duration: 5,
+    width: 640,
+    height: 360,
+    codec: "hvc1",
+    frameRate: 30,
+  };
+
+  it("rejects a non-H.264 clip, because the backend will", () => {
+    const issues = validateMetadata(hevc, { requireH264: true });
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ code: "CODEC_NOT_SUPPORTED", severity: "error" });
+    expect(hasErrors(issues)).toBe(true);
+  });
+
+  it("still only warns in demo mode", () => {
+    expect(validateMetadata(hevc)[0]).toMatchObject({ code: "CODEC_NOT_PREFERRED", severity: "warning" });
+  });
+
+  it("leaves an unreadable codec to the server", () => {
+    expect(validateMetadata({ ...hevc, codec: null }, { requireH264: true })).toEqual([]);
+  });
+});
+
+it.each([[1920, 1080], [2560, 1440], [3840, 2160]])("admits a qualified %i × %i profile", (width, height) => {
+  const input = metadata({ width, height });
+  expect(codes(validateMetadata(input))).toContain("RESOLUTION_TOO_LARGE");
+  expect(validateMetadata(input, { qualifiedSizes: [{ width, height }] })).toEqual([]);
 });

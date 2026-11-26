@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { API_BASE_URL } from "@/lib/config/site";
 import { Logo } from "./logo";
 
 const COLUMNS = [
@@ -13,24 +14,24 @@ const COLUMNS = [
   {
     title: "FORGE",
     links: [
-      { label: "Technology", href: "/#technology" },
+      { label: "Technology", href: "/technology" },
       { label: "Ecosystem", href: "/ecosystem" },
-      { label: "How it works", href: "/#how-it-works" },
+      { label: "How it works", href: "/how-it-works" },
     ],
   },
   {
     title: "Help",
     links: [
-      { label: "FAQ", href: "/#faq" },
-      { label: "Supported formats", href: "/#faq" },
-      { label: "Privacy", href: "/#faq" },
+      { label: "FAQ", href: "/faq" },
+      { label: "Supported formats", href: "/supported-formats" },
+      { label: "Privacy", href: "/privacy" },
     ],
   },
 ] as const;
 
 export function SiteFooter() {
   return (
-    <footer className="mt-auto border-t border-border-tint bg-card">
+    <footer className="site-footer mt-auto border-t border-border-tint bg-card">
       <div className="container-page py-14">
         <div className="grid gap-10 md:grid-cols-[1.4fr_2fr]">
           <div className="max-w-sm">
@@ -40,6 +41,10 @@ export function SiteFooter() {
             <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
               FORGE builds AI media-restoration technology. ClipRescue, our video-enhancement
               platform, is the first product.
+            </p>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground" data-testid="rockstar-disclaimer">
+              FORGE is an independent project. We are not affiliated with, endorsed by or sponsored by
+              Rockstar Games or Take-Two Interactive.
             </p>
           </div>
 
@@ -65,18 +70,28 @@ export function SiteFooter() {
         </div>
 
         <div className="mt-12 grid gap-4 border-t border-border pt-6 text-xs leading-relaxed text-muted-foreground md:grid-cols-2">
+          {API_BASE_URL !== null ? (
+            <p>
+              ClipRescue offers Standard Enhancement with FFmpeg. GPU export availability is shown
+              in Gameplay Studio.
+            </p>
+          ) : (
+            <p>
+              <strong className="font-medium text-foreground">Phase 1 preview.</strong> ClipRescue runs in
+              demo mode: processing is simulated in your browser, no AI enhancement is performed and no
+              enhanced video is produced.
+            </p>
+          )}
           <p>
-            <strong className="font-medium text-slate-700">Phase 1 preview.</strong> ClipRescue runs in
-            demo mode: processing is simulated in your browser, no AI enhancement is performed and no
-            enhanced video is produced.
-          </p>
-          <p>
-            <strong className="font-medium text-slate-700">$FORGE is planned, not live.</strong> No token
+            <strong className="font-medium text-foreground">$FORGE is planned, not live.</strong> No token
             has been issued or offered. Nothing on this site is financial advice or a promise of future
             value.
           </p>
         </div>
-        <p className="mt-6 text-xs text-muted-foreground">© 2026 FORGE. All rights reserved.</p>
+        <p className="mt-6 text-xs leading-relaxed text-muted-foreground">
+          © 2026 FORGE. All rights reserved. Grand Theft Auto and GTA are trademarks of Take-Two
+          Interactive Software, Inc.
+        </p>
       </div>
     </footer>
   );

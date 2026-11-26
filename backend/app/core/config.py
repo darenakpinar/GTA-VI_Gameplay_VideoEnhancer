@@ -1,0 +1,143 @@
+"""Runtime configuration.
+
+Every value comes from the environment (prefix ``FORGE_``) or ``backend/.env``.
+Nothing here is specific to a GPU, a model or a host, so the same settings
+object configures the API, the worker and the maintenance commands.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+VAR_DIR = BACKEND_DIR / "var"
+
+_INSECURE_SECRET = "dev-only-secret-change-me"  # noqa: S105 - placeholder, rejected in production
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="FORGE_",
+        env_file=BACKEND_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    environment: Literal["development", "test", "production"] = "development"
+    log_level: str = "INFO"
+
+    # --- Secrets -----------------------------------------------------------
+    # Signs media URLs. Must be overridden outside development.
+    secret_key: str = _INSECURE_SECRET
+
+    # --- Infrastructure ----------------------------------------------------
+    # SQLite is the zero-setup default; PostgreSQL is the supported production
+    # database (see compose.yaml and .env.example).
+    database_url: str = f"sqlite:///{VAR_DIR / 'forge.db'}"
+    redis_url: str = "redis://localhost:6379/0"
+    queue_name: str = "forge-enhance"
+
+    # --- HTTP --------------------------------------------------------------
+    # Origin of this API as the browser sees it; used to build media URLs.
+    public_api_url: str = "http://localhost:8000"
+    # Comma-separated list of browser origins allowed to call the API.
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    session_cookie_name: str = "forge_session"
+    session_cookie_secure: bool = False
+    session_ttl_days: int = 30
+    media_url_ttl_seconds: int = 900
+
+    # --- Storage -----------------------------------------------------------
+    storage_backend: Literal["local", "s3"] = "local"
+    storage_root: Path = VAR_DIR / "storage"
+    # Scratch space for in-flight uploads and worker jobs. Never served.
+    work_dir: Path = VAR_DIR / "work"
+    s3_bucket: str | None = None
+    s3_endpoint_url: str | None = None
+    s3_region: str | None = None
+    s3_access_key_id: str | None = None
+    s3_secret_access_key: str | None = None
+    s3_prefix: str = ""
+
+    # --- Upload limits (mirrored by src/lib/config/limits.ts) --------------
+    max_upload_bytes: int = 300 * 1024 * 1024
+    max_duration_seconds: float = 30.0
+    max_long_edge: int = 1280
+    max_short_edge: int = 720
+    allowed_video_codecs: str = "h264"
+
+    # Holder access stays closed until all four settings identify the intended deployment.
+    holder_chain_id: int | None = Field(default=None, gt=0)
+    holder_token_address: str | None = Field(default=None, pattern=r"^0x[0-9a-fA-F]{40}$")
+    holder_min_tokens: int | None = Field(default=None, gt=0)
+    holder_rpc_url: str | None = None
+
+    # --- Processing --------------------------------------------------------
+    ffmpeg_path: str = "ffmpeg"
+    ffprobe_path: str = "ffprobe"
+    ffprobe_timeout_seconds: int = 20
+    # 0 lets FFmpeg choose. Set a cap on shared hosts.
+    ffmpeg_threads: int = 0
+    strip_metadata: bool = True
+    # Wall-clock budget for one attempt, enforced by the worker itself.
+    job_timeout_seconds: int = 600
+    job_max_attempts: int = 3
+    retry_backoff_seconds: int = 5
+    # How often a running job reports progress and checks for cancellation.
+    heartbeat_interval_seconds: float = 1.0
+    # A running job whose heartbeat is older than this is considered lost.
+    stale_job_seconds: int = 60
+    worker_class: Literal["auto", "simple", "fork", "spawn"] = "auto"
+    # "package.module:factory" returning an InferenceBackend. Unset: AI mode is unavailable.
+    ai_backend: str | None = None
+    # Set on NVIDIA workers with forge-interpolate and qualified model packages installed.
+    gameplay_worker_path: str | None = None
+
+    # --- Abuse and resource limits -----------------------------------------
+    max_active_jobs_per_owner: int = 2
+    # Total size of the files one owner may have stored at a time.
+    max_owner_storage_bytes: int = 2 * 1024 * 1024 * 1024
+    upload_rate_limit: int = 12
+    job_rate_limit: int = 30
+    session_rate_limit: int = 30
+    rate_limit_window_seconds: int = 600
+
+    # --- Retention ---------------------------------------------------------
+    # Originals and outputs are deleted this long after they are created.
+    asset_retention_hours: int = 24
+    # Job and asset rows (metadata only) are kept this long after the files go.
+    metadata_retention_days: int = 30
+
+    @model_validator(mode="after")
+    def _check_production(self) -> Settings:
+        if self.environment == "production":
+            if self.secret_key == _INSECURE_SECRET or len(self.secret_key) < 32:
+                raise ValueError("FORGE_SECRET_KEY must be set to a random value of 32+ characters in production")
+            if not self.session_cookie_secure:
+                raise ValueError("FORGE_SESSION_COOKIE_SECURE must be true in production")
+        if self.storage_backend == "s3" and not self.s3_bucket:
+            raise ValueError("FORGE_S3_BUCKET is required when FORGE_STORAGE_BACKEND=s3")
+        return self
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip().rstrip("/") for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def allowed_video_codec_set(self) -> frozenset[str]:
+        return frozenset(codec.strip().lower() for codec in self.allowed_video_codecs.split(",") if codec.strip())
+
+    @property
+    def is_sqlite(self) -> bool:
+        return self.database_url.startswith("sqlite")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
