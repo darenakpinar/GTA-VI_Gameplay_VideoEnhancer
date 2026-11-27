@@ -73,12 +73,18 @@ function sameAdapter(adapter, device) {
 // match within ±6 cells (±120 px at 720p, ±180 px at 1080p). A cut leaves many cells
 // unmatched; a pan leaves only newly revealed content. The threshold rises with the
 // recent level so sustained fast motion is not read as a cut. Calibrated on same-scene
-// camera cuts (0.14 unmatched) against 48 and 96 px/frame pans (≤0.075).
+// camera cuts (0.11–0.15 unmatched) against 48 and 96 px/frame pans (≤0.05).
+// A cut is also a jump: the fraction must rise by more than `jump` over, and to more than
+// `ratio` times, the higher of the previous two pairs (one repeated capture frame reads as
+// 0 and must not fake a jump). Cuts come from near zero; motion crossing the search radius
+// rises steeply too (0.26 → 0.36 per pair on a synthetic accelerating turn) but not 2×. A fast third-person camera turn ramps up instead (to 0.22, but by at most 0.06
+// per pair) and, without this, latched as a run of cuts that held every other output
+// frame for the whole turn, because the baseline never follows a pair marked as a cut.
 const TW = 64,
   TH = 36,
   RADIUS = 6,
   MAX_PAIRS = 1802;
-export const CUT = { cell: 0.04, base: 0.1, gain: 0.5, smoothing: 0.2 };
+export const CUT = { cell: 0.04, base: 0.1, gain: 0.5, smoothing: 0.2, jump: 0.08, ratio: 2 };
 
 // Colour handling mirrors the NVIDIA worker (interpolation/render.cpp): read the decoded
 // YUV planes, convert with the source matrix and range, average chroma 2×2 on the way
@@ -259,7 +265,7 @@ export async function createRenderer(bytes, geo, adapter, space) {
   const upload = buffer(uploadBytes);
   const packed = buffer(outBytes);
   const thumbs = buffer(cells * 8);
-  const state = buffer(16);
+  const state = buffer(32);
   const log = buffer(MAX_PAIRS * 8);
   const thumb = (slot) => ({
     buffer: thumbs,
@@ -271,7 +277,7 @@ export async function createRenderer(bytes, geo, adapter, space) {
       layout: "auto",
       compute: { entryPoint: "main", module: device.createShaderModule({ code }) },
     });
-  const STATE = `struct State { unmatched: atomic<u32>, pair: u32, baseline: f32, cut: u32 }`;
+  const STATE = `struct State { unmatched: atomic<u32>, pair: u32, baseline: f32, cut: u32, last: f32, last2: f32 }`;
   const CUBIC = `fn cubic(v:f32)->f32 {
       let t=abs(v);
       if(t<1){return (1.5*t-2.5)*t*t+1;}
@@ -441,8 +447,10 @@ export async function createRenderer(bytes, geo, adapter, space) {
     @group(0) @binding(1) var<storage,read_write> history:array<f32>;
     @compute @workgroup_size(1) fn main() {
       let f=f32(atomicLoad(&state.unmatched))/${interior}.0;
-      let cut=f>${CUT.base}+${CUT.gain}*state.baseline;
+      let prior=max(state.last,state.last2);
+      let cut=f>${CUT.base}+${CUT.gain}*state.baseline && f>prior+${CUT.jump} && f>${CUT.ratio}.0*prior;
       if(!cut){state.baseline+=${CUT.smoothing}*(f-state.baseline);}
+      state.last2=state.last; state.last=f;
       state.cut=select(0u,1u,cut);
       if(state.pair<${MAX_PAIRS}u){history[2u*state.pair]=f; history[2u*state.pair+1u]=select(0.0,1.0,cut);}
       state.pair+=1u;

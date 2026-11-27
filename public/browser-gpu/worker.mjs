@@ -301,7 +301,8 @@ async function render(job, run) {
     const uses = new Int32Array(times.length);
     for (const i of slots) uses[i]++;
     const origin = Math.max(0, grid.start - start);
-    let cuts = [];
+    let cuts = [],
+      unmatched = [];
     async function encode(frame) {
       const sample = new VideoSample(frame);
       try {
@@ -420,7 +421,7 @@ async function render(job, run) {
       await queued;
       if (index + 1 !== times.length)
         throw Error("The decoder dropped a source frame.");
-      if (mode !== "filter") ({ cuts } = await renderer.cuts(seen - 1));
+      if (mode !== "filter") ({ cuts, unmatched } = await renderer.cuts(seen - 1));
       if (mode === "interpolate")
         for (let r = 0; r < uses[previous]; r++) {
           await writeFrame(left, left);
@@ -488,6 +489,8 @@ async function render(job, run) {
       sha256,
       parityMAE,
       cuts,
+      // per source pair: fraction of blocks with no nearby match (cut-test diagnostics)
+      unmatched: unmatched.map((v) => Math.round(v * 1000) / 1000),
       filters,
       style,
       source: {
