@@ -48,6 +48,16 @@ INPUT_ERRORS = {
     "UNSUPPORTED_RATE": "Use a 30 or 29.97 FPS capture, or a 60 FPS capture with repeated frames.",
     "UNSUPPORTED_FRAME_RATE": "Use a 30 or 29.97 FPS capture, or a 60 FPS capture with repeated frames.",
     "UNSUPPORTED_PIXEL_FORMAT": "Use an 8-bit SDR gameplay capture.",
+    # Conform removes the causes of these before the native worker runs. They are
+    # listed so that, if one still happens, the user sees the reason, not a generic failure.
+    "UNSUPPORTED_INTERLACED": "This clip is interlaced and could not be converted for gameplay rendering.",
+    "UNSUPPORTED_COLOR_MATRIX": "This clip uses a colour format the gameplay renderer cannot read.",
+    "VARIABLE_COLOR": "The clip changes colour format part-way through. Export it again as one continuous clip.",
+    "VARIABLE_GEOMETRY": "The clip changes resolution part-way through. Export it again at one size.",
+    "MISSING_PTS": "Some frames in this clip have no timestamps. Export it again and retry.",
+    "NVDEC_NV12_REQUIRED": "The GPU decoder could not read this clip as 8-bit 4:2:0 video.",
+    "UNSUPPORTED_VIDEO_LAYOUT": "Use a clip with one video track and no rotation.",
+    "UNSUPPORTED_CONTAINER": "The gameplay renderer reads MP4 or MOV files only.",
 }
 TEMPORARY_ERRORS = {"INSUFFICIENT_FREE_VRAM", "GPU_OUT_OF_MEMORY", "UNQUALIFIED_GPU_PROFILE", "CUDA_UNAVAILABLE"}
 
@@ -139,6 +149,8 @@ class GameplayEngine(EnhancementEngine):
     def validate_input(self, ctx: EngineContext) -> None:
         super().validate_input(ctx)
         source = ctx.input_info
+        if ctx.input_kind != "mov":
+            raise ProcessingError("UNSUPPORTED_CONTAINER", INPUT_ERRORS["UNSUPPORTED_CONTAINER"])
         if source.rotation or gameplay_input(source.width, source.height, ctx.upscale_factor, ctx.target_height) not in GAMEPLAY_INPUTS:
             raise ProcessingError("UNSUPPORTED_GEOMETRY", "Use a supported landscape capture. 1440p and 4K upscaling require 720p or 1080p input.")
         if source.video_codec not in ("h264", "hevc"):
@@ -157,6 +169,8 @@ class GameplayEngine(EnhancementEngine):
             "version": 1,
             "source": str(ctx.input_path.resolve()),
             "source_sha256": source,
+            # Conform always hands the native worker an MP4 (the C++ reader forces the mov demuxer).
+            "source_container": ctx.input_kind,
             "destination": str(ctx.output_path.resolve()),
             "profile": profile.inference,
             "model_sha256": profile.model_sha256,

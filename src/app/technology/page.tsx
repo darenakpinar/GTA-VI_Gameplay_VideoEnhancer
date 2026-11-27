@@ -21,7 +21,7 @@ const maxSizeMb = UPLOAD_LIMITS.maxFileSizeBytes / (1024 * 1024);
 const SPECS = [
   { value: "30 → 60", unit: "FPS", label: "29.97 FPS sources export at 59.94" },
   { value: "4K", unit: "max", label: "Original, 2560 × 1440 or 3840 × 2160" },
-  { value: `${UPLOAD_LIMITS.maxDurationSeconds}s`, unit: "per clip", label: `Up to ${maxSizeMb} MB, H.264 MP4` },
+  { value: `${UPLOAD_LIMITS.maxDurationSeconds}s`, unit: "per clip", label: `Up to ${maxSizeMb} MB · MP4, MOV, MKV, WebM` },
   { value: "4", unit: "checks", label: "Frames, timing, dimensions, audio" },
 ];
 

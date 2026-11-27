@@ -40,7 +40,11 @@ export function computeOutputDimensions(
   scale: number,
   targetHeight?: number,
 ): { width: number; height: number } {
-  if (targetHeight === 1440 || targetHeight === 2160) return { width: targetHeight * 16 / 9, height: targetHeight };
+  // A target is the output's short edge; the source shape is kept (16:9 gives 2560×1440, 3840×2160).
+  if (targetHeight === 1440 || targetHeight === 2160) {
+    const ratio = targetHeight / Math.min(width, height);
+    return { width: Math.round((width * ratio) / 2) * 2, height: Math.round((height * ratio) / 2) * 2 };
+  }
   const even = (value: number) => Math.max(2, Math.round((value * scale) / 2) * 2);
   return { width: even(width), height: even(height) };
 }

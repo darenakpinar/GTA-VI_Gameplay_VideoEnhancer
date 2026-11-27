@@ -31,7 +31,7 @@ from .base import (
     StageSpec,
 )
 from .ffmpeg_runner import progress_args, run_ffmpeg
-from .probe import SAFE_INPUT_ARGS
+from .probe import safe_input_args
 from .verify import verify_output
 
 #: Audio codecs the MP4 muxer can carry unchanged. Anything else is re-encoded to AAC.
@@ -106,7 +106,7 @@ def build_command(ctx: EngineContext) -> list[str]:
     source = ctx.input_info
     command = [
         ctx.ffmpeg_path, "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-        *SAFE_INPUT_ARGS, "-i", str(ctx.input_path),
+        *safe_input_args(ctx.input_kind), "-i", str(ctx.input_path),
         # First video stream and, if present, the first audio stream. Nothing else.
         "-map", "0:v:0", "-map", "0:a:0?",
         "-vf", build_filter_chain(ctx.preset, ctx.output_width, ctx.output_height),

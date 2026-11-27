@@ -78,12 +78,15 @@ export async function readPlatformSignals(nav: Navigator = navigator): Promise<P
   };
 }
 
-const NTSC = [30000 / 1001, 60000 / 1001];
-
-/** The doubled export rate for a source rate: 59.94 for NTSC captures, 60 otherwise. */
+/**
+ * The export rate for a source rate. Captures up to 30 FPS are doubled (24 → 48, 25 → 50,
+ * 29.97 → 59.94); 50 and 60 FPS captures keep their rate (repeated frames are rebuilt,
+ * genuine ones only filtered). Unknown rates assume a 30 FPS capture.
+ */
 export function exportFrameRate(sourceFps: number | null): { label: string; fileSuffix: string } {
-  const ntsc = sourceFps !== null && NTSC.some((rate) => Math.abs(rate - sourceFps) < 0.01);
-  return ntsc ? { label: "59.94 FPS", fileSuffix: "59.94fps" } : { label: "60 FPS", fileSuffix: "60fps" };
+  const rate = sourceFps === null ? 60 : sourceFps > 40 ? sourceFps : sourceFps * 2;
+  const text = Number.isInteger(Math.round(rate * 100) / 100) ? String(Math.round(rate)) : rate.toFixed(2);
+  return { label: `${text} FPS`, fileSuffix: `${text}fps` };
 }
 
 /** "About 45s left" / "About 3 min left". */

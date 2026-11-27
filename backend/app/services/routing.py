@@ -9,7 +9,8 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.models import MediaAsset
 from app.processing.base import EngineInfo, EnhancementEngine
-from app.processing.gameplay_engine import GAMEPLAY_ID, GAMEPLAY_INPUTS, UNAVAILABLE, gameplay_input
+from app.processing.conform import gameplay_rate_supported, source_profile
+from app.processing.gameplay_engine import GAMEPLAY_ID, GAMEPLAY_INPUTS, UNAVAILABLE
 from app.schemas.api import JobCreate
 from app.services.holder_access import FREE_CLIP_SECONDS, require_holder
 from app.services.validation import ValidationFailure, validate_geometry
@@ -39,7 +40,7 @@ def admission_policy(
 
     def validate_asset(asset: MediaAsset) -> None:
         try:
-            validate_geometry(asset.width, asset.height, settings, gameplay=info.id == GAMEPLAY_ID)
+            validate_geometry(asset.width, asset.height, settings, engine=info.id)
         except ValidationFailure as exc:
             raise ApiError(exc.status_code, exc.code, exc.message, details=exc.details) from exc
         if asset.duration_seconds > FREE_CLIP_SECONDS:
@@ -48,13 +49,15 @@ def admission_policy(
             if info.requires_gpu and not any(info.id in worker.engines for worker in workers):
                 raise ApiError(409, "ENGINE_UNAVAILABLE", "No worker for this processing mode is online.")
             return
-        source = gameplay_input(asset.width, asset.height, body.requested_scale, body.target_height or 0)
+        # Any shape is conformed onto the smallest qualified canvas that holds it (portrait turned sideways).
+        source = source_profile(
+            asset.width, asset.height, engine=GAMEPLAY_ID, factor=body.requested_scale, target=body.target_height or 0
+        )
         if source not in GAMEPLAY_INPUTS:
-            raise ApiError(422, "UNSUPPORTED_GEOMETRY", "1440p and 4K upscaling require a landscape 720p or 1080p capture.")
-        if asset.frame_rate is not None and not any(
-            abs(asset.frame_rate - rate) < 0.005 for rate in (30, 30000 / 1001, 60, 60000 / 1001)
-        ):
-            raise ApiError(422, "UNSUPPORTED_FRAME_RATE", "Use a constant 30, 29.97, 60, or 59.94 FPS capture.")
+            raise ApiError(422, "UNSUPPORTED_GEOMETRY", "1440p and 4K upscaling require a source up to 1080p (either orientation).")
+        if not gameplay_rate_supported(asset.frame_rate):
+            # Variable-rate clips are snapped to the nearest standard rate; the native renderer takes 30 and 60.
+            raise ApiError(422, "UNSUPPORTED_FRAME_RATE", "Use a 29.97, 30, 59.94 or 60 FPS capture.")
         if source not in supported:
             raise ApiError(
                 409, "ENGINE_UNAVAILABLE",

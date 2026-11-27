@@ -5,7 +5,7 @@ import { ArrowRight, AudioLines, Expand, Gauge, SlidersHorizontal } from "lucide
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { computeOutputDimensions } from "@/features/enhancement/presets";
 import { exportFrameRate } from "@/features/enhancement/local-render";
-import { supportsGameplayUpscaling } from "@/lib/config/limits";
+import { canUpscaleLocally, supportsGameplayUpscaling, UPLOAD_LIMITS } from "@/lib/config/limits";
 import { formatResolution } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { EnhancementSettings, GameplayTargetHeight, VideoMetadata } from "@/types/enhancement";
@@ -16,7 +16,14 @@ const OUTPUTS = [
   { height: 2160, title: "4K", detail: "3840 × 2160" },
 ] as const;
 
+/** Cloud gameplay input rules (local GPU rendering is checked by the render worker's route()). */
 export function gameplayInputIssue(input: VideoMetadata, profiles?: readonly { width: number; height: number }[]): string | null {
+  if (input.container && !UPLOAD_LIMITS.cloudContainers.includes(input.container)) {
+    return `Cloud rendering doesn't accept ${input.container} files.`;
+  }
+  if (input.codec && !UPLOAD_LIMITS.cloudCodecs.includes(input.codec)) {
+    return "Cloud rendering accepts H.264, HEVC, VP9 or AV1 video.";
+  }
   if (!supportsGameplayUpscaling(input.width, input.height) && !profiles?.some((p) => p.width === input.width && p.height === input.height)) {
     return "Use a landscape 720p or 1080p clip, or a resolution supported by an online gameplay worker.";
   }
@@ -32,17 +39,22 @@ export function GameplaySettings({
   settings,
   onChange,
   disabled,
+  local = false,
 }: {
   input: VideoMetadata | null;
   settings: EnhancementSettings;
   onChange: (height: GameplayTargetHeight | undefined) => void;
   disabled: boolean;
+  /** Rendering on this device: any clip can upscale, keeping its shape. */
+  local?: boolean;
 }) {
   const resolutionLabel = useId();
   const width = input?.width ?? 1280;
   const height = input?.height ?? 720;
   const output = computeOutputDimensions(width, height, settings.scale, settings.targetHeight);
-  const canUpscale = supportsGameplayUpscaling(width, height);
+  const canUpscale = (target: number) =>
+    local ? canUpscaleLocally(width, height, target) : supportsGameplayUpscaling(width, height);
+  const rate = input?.frameRate ?? null;
   const selected = settings.targetHeight ?? (settings.scale === 2 ? 1440 : 0);
 
   return (
@@ -57,8 +69,8 @@ export function GameplaySettings({
           Frame rate
         </div>
         <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-3.5 py-3">
-          <span className="text-sm font-medium">AI frame interpolation</span>
-          <span className="shrink-0 font-mono text-xs text-primary">{exportFrameRate(input?.frameRate ?? null).label}</span>
+          <span className="text-sm font-medium">{rate !== null && rate > 40 ? "Repeats rebuilt · filtered" : "AI frame interpolation"}</span>
+          <span className="shrink-0 font-mono text-xs text-primary">{exportFrameRate(rate).label}</span>
         </div>
       </div>
       <div>
@@ -73,8 +85,9 @@ export function GameplaySettings({
           disabled={disabled}
           className="grid grid-cols-2 gap-2 min-[390px]:grid-cols-3"
         >
-          {OUTPUTS.filter((option) => option.height === 0 || canUpscale).map((option) => {
+          {OUTPUTS.filter((option) => option.height === 0 || canUpscale(option.height)).map((option) => {
             const id = `${resolutionLabel}-${option.height}`;
+            const size = option.height > 0 ? computeOutputDimensions(width, height, 1, option.height) : null;
             return (
               <label
                 key={option.height}
@@ -88,7 +101,7 @@ export function GameplaySettings({
                 <RadioGroupItem value={String(option.height)} id={id} className="mt-0.5 shrink-0" />
                 <span>
                   <span className="block text-sm font-semibold">{option.title}</span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">{option.height > 0 ? "GPU upscale · " : ""}{option.detail}</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{size ? `GPU upscale · ${size.width} × ${size.height}` : option.detail}</span>
                 </span>
               </label>
             );

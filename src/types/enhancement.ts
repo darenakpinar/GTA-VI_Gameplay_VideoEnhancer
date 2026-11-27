@@ -18,8 +18,21 @@ export interface VideoMetadata {
   codec: string | null;
   /** Average frames per second from the container, if it could be read. */
   frameRate: number | null;
-  /** Whether the clip has an audio track. Only the backend's probe knows; undefined in the browser. */
+  /** Whether the clip has an audio track. */
   hasAudio?: boolean;
+  /** Container name as read in the browser, e.g. "MP4", "QuickTime", "Matroska". */
+  container?: string;
+  /** Codec family, e.g. "avc", "hevc", "vp9", "av1". */
+  codecName?: string;
+  /** Clockwise display rotation in degrees; width/height above are the displayed size. */
+  rotation?: number;
+  /** HDR transfer (PQ or HLG). */
+  hdr?: boolean;
+  /** Variable frame rate (phone captures); frames are placed on a constant grid. */
+  vfr?: boolean;
+  audioCodecs?: string[];
+  /** Whether this browser can render the clip locally, and why not. */
+  local?: { path: "local" | "cloud" | "none"; reasons: string[] };
 }
 
 export type EnhancementPresetId = "balanced" | "detail" | "denoise";

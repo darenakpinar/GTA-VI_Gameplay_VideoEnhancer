@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from app.db.models import EnhancementJob, JobStatus, MediaAsset
 from app.db.session import session_scope
-from app.processing.base import QualifiedInput
+from app.processing.conform import source_profile
 from app.services import jobs
 from app.services.queue import QueueUnavailable, enqueue_job, message_is_pending
 from app.services.retention import run_cleanup
@@ -54,7 +54,7 @@ def recover_and_resend(runtime: Runtime) -> dict[str, int]:
                 continue
             if enqueue_job(
                 runtime.redis, settings, job_id, engine_id=engine_id, attempt_count=attempt_count,
-                source=QualifiedInput(width, height, scale, target_height),
+                source=source_profile(width, height, engine=engine_id, factor=scale, target=target_height),
             ):
                 resent += 1
         except (QueueUnavailable, RedisError):

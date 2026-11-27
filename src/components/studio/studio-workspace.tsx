@@ -24,7 +24,7 @@ import { VideoComparison } from "@/components/video/video-comparison";
 import { LocalRender, useLocalProbe } from "./local-render";
 import { GameplayShowcase } from "./gameplay-showcase";
 import { GameplaySettings, gameplayInputIssue } from "./gameplay-settings";
-import { FREE_CLIP_SECONDS, supportsGameplayUpscaling } from "@/lib/config/limits";
+import { canUpscaleLocally, FREE_CLIP_SECONDS, supportsGameplayUpscaling } from "@/lib/config/limits";
 import { computeOutputDimensions } from "@/features/enhancement/presets";
 import { ProcessingPanel } from "./processing-panel";
 import { FailurePanel, ResultPanel } from "./result-panel";
@@ -58,13 +58,13 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const modes = useProcessingModes();
   const liveMode = modes?.find((option) => option.id === mode) ?? null;
   const profiles = gameplay ? liveMode?.qualifiedInputs ?? undefined : undefined;
-  const { file, inspection, select, clear } = useVideoFile(profiles, gameplay);
+  const localEnabled = gameplay && process.env.NEXT_PUBLIC_BROWSER_GPU === "1";
+  const { file, inspection, select, clear } = useVideoFile(profiles, gameplay, localEnabled);
   const [chosenSettings, setSettings] = useState<EnhancementSettings>(
     gameplay ? { mode, preset: "balanced", scale: 1 } : DEFAULT_SETTINGS,
   );
   // The run belongs to the file it was started for; a new file starts clean.
   const [run, setRun] = useState<{ jobId: string; file: File } | null>(null);
-  const localEnabled = gameplay && process.env.NEXT_PUBLIC_BROWSER_GPU === "1";
   const [destination, setDestination] = useState<"local" | "cloud" | null>(null);
   const [localPhase, setLocalPhase] = useState<"PROCESSING" | "COMPLETE" | "ERROR" | null>(null);
   const [localResult, setLocalResult] = useState("");
@@ -130,13 +130,18 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const settings: EnhancementSettings = gameplay ? {
     ...chosenSettings,
     scale: targetHeight === 1440 && width === 1280 && height === 720 ? 2 : 1,
-    targetHeight: supportsGameplayUpscaling(width, height) && !(targetHeight === 1440 && width === 1280) ? targetHeight : undefined,
+    targetHeight: (local
+      ? targetHeight !== undefined && canUpscaleLocally(width, height, targetHeight)
+      : supportsGameplayUpscaling(width, height) && !(targetHeight === 1440 && width === 1280)) ? targetHeight : undefined,
   } : chosenSettings;
   const backendDown = !IS_DEMO_MODE && (jobsStatus === "error" || modes === null);
   const inputIssue = gameplay && metadata ? gameplayInputIssue(metadata, profiles) : null;
-  const outputHeight = computeOutputDimensions(width, height, settings.scale, settings.targetHeight).height;
-  const targetProbe = useLocalProbe(local && outputHeight !== 720, outputHeight);
-  const probe = outputHeight === 720 ? basicProbe : targetProbe;
+  const outputSize = computeOutputDimensions(width, height, settings.scale, settings.targetHeight);
+  const outputHeight = outputSize.height;
+  // The render worker takes the output's short edge (the source shape is kept).
+  const localTarget = Math.min(outputSize.width, outputSize.height);
+  const targetProbe = useLocalProbe(local && localTarget !== 720, localTarget);
+  const probe = localTarget === 720 ? basicProbe : targetProbe;
   const qualified = profiles?.some((input) => input.width === width && input.height === height &&
     computeOutputDimensions(width, height, input.upscaleFactor, input.targetHeight).height === outputHeight) ?? false;
   const gameplayWorkerIssue = !gameplay
@@ -414,13 +419,14 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
                   setSettings({ ...settings, scale: 1, targetHeight });
                 }}
                 disabled={busy}
+                local={local}
               />
             )}
             {local ? <LocalRender key={selection} file={file} onResult={setLocalResult}
-              height={outputHeight} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
-              issue={!probe ? "Checking device support…" : probe.error ?? (metadata && !supportsGameplayUpscaling(width,height)
-                ? "Choose a landscape 720p or 1080p clip for local rendering, or render in the cloud."
-                : metadata?.frameRate && metadata.frameRate > 50 ? "Choose a 30 FPS capture for local rendering." : inputIssue)} /> : <>
+              height={localTarget} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
+              issue={!probe ? "Checking device support…" : probe.error ?? (metadata?.local && metadata.local.path !== "local"
+                ? `${metadata.local.reasons.join(" ")}${metadata.local.path === "cloud" ? " Render it in the cloud." : ""}`
+                : null)} /> : <>
             {needsHolder && (
               <p role="status" className="my-3 rounded-lg bg-accent px-3 py-2.5 text-sm text-accent-foreground">
                 {holderPolicy?.enabled && holderVerification
@@ -542,7 +548,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
 
         {local && localResult && inspection?.status === "ready" && <div className="min-w-0 lg:col-start-1 lg:row-start-2">
           <VideoComparison original={{src:inspection.url,label:"Original"}} enhanced={{src:localResult,label:"GPU export"}}
-            download={{href:localResult,fileName:(file?.name.replace(/\.mp4$/i,"") || "gameplay")+`-${exportRate.fileSuffix}.mp4`}} />
+            download={{href:localResult,fileName:(file?.name.replace(/\.[^.]+$/,"") || "gameplay")+`-${exportRate.fileSuffix}.mp4`}} />
         </div>}
         {!local && job && job.status !== "canceled" && (
           <div ref={activityRef} className="min-w-0 scroll-mt-24 scroll-mb-6 lg:col-start-1 lg:row-start-2">

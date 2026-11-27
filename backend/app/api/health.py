@@ -101,7 +101,7 @@ def list_engines(engines: EnginesDep, redis: RedisDep, settings: SettingsDep) ->
         if engine.info.id == GAMEPLAY_ID:
             inputs = [
                 source for source in gameplay_inputs(workers)
-                if source in GAMEPLAY_INPUTS and within_input_geometry(source.width, source.height, settings, gameplay=True)
+                if source in GAMEPLAY_INPUTS and within_input_geometry(source.width, source.height, settings, engine=GAMEPLAY_ID)
             ]
             record = engine_out(engine, available=bool(inputs), reason=UNAVAILABLE)
             record.qualified_inputs = [QualifiedInputOut.model_validate(source) for source in inputs]

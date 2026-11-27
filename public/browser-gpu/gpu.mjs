@@ -1,5 +1,6 @@
 import * as ort from "./vendor/ort.webgpu.min.mjs";
 import { filterParams, NO_FILTERS } from "./tune.mjs";
+import { RAW_FORMATS } from "./source.mjs";
 
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = new URL("./vendor/", import.meta.url).href;
@@ -104,9 +105,7 @@ function colour(space) {
 export async function copyPlanes(frame, host, width, height) {
   const nv12 = frame.format === "NV12";
   if (!nv12 && frame.format !== "I420")
-    throw Error(
-      `Unsupported decoded frame format ${frame.format}. Use 8-bit 4:2:0 H.264.`,
-    );
+    throw Error(`Unsupported decoded frame format ${frame.format}.`);
   if (frame.visibleRect.width !== width || frame.visibleRect.height !== height)
     throw Error("Decoded frame size changed during the clip.");
   const count = width * height;
@@ -125,23 +124,36 @@ export async function copyPlanes(frame, host, width, height) {
   return nv12;
 }
 
+// Frames the browser only exposes through conversion (10-bit, or decoded on the GPU without
+// a CPU-readable layout): copy as 8-bit RGBA. On Chrome/macOS an SDR BT.709 frame comes
+// back as its BT.709 R'G'B' values (46.9 dB against FFmpeg, −0.8 code values bias).
+export async function copyRgba(frame, host, width, height) {
+  if (frame.visibleRect.width !== width || frame.visibleRect.height !== height)
+    throw Error("Decoded frame size changed during the clip.");
+  await frame.copyTo(host, { format: "RGBA", colorSpace: "srgb" });
+}
+
+// BT.709 limited-range luma of an RGBA copy, for per-video tuning.
+export function rgbaLuma(rgba, out) {
+  for (let i = 0, j = 0; j < out.length; i += 4, j++)
+    out[j] = Math.round(16 + (219 / 255) * (0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2]));
+  return out;
+}
+
 // Uniform layout shared by the filter shaders; see filterParams() in tune.mjs.
 const FILTER_KEYS = ["alpha", "beta", "tc", "spatial", "chroma", "blend", "motion",
   "sharpen", "detail", "margin", "antialias"];
 const FILTERS = `struct Filters { ${FILTER_KEYS.map((k) => `${k}:f32`).join(", ")}, pad:f32 }`;
 
-export async function createRenderer(
-  bytes,
-  width,
-  height,
-  targetHeight,
-  adapter,
-  space,
-) {
+// geo: geometry() from source.mjs (coded source size, model canvas, transpose, output
+// size). bytes: the model, or null for filter-only rendering (no interpolation).
+// Each frame is read as raw NV12/I420 planes when the decoder exposes them, otherwise as
+// RGBA; the same clip can mix both (Chrome decodes seeks and playback differently).
+export async function createRenderer(bytes, geo, adapter, space) {
   // Graph optimisation stays disabled: ORT's optimised graph and NHWC layout moved
   // midpoint pixels past the parity tolerance on Metal. Keep the validated graph and
   // NCHW layout.
-  const session = await ort.InferenceSession.create(bytes, {
+  const session = bytes && await ort.InferenceSession.create(bytes, {
     executionProviders: [
       {
         name: "webgpu",
@@ -157,36 +169,58 @@ export async function createRenderer(
       "ep.webgpuexecutionprovider.powerPreference": "high-performance",
     },
   });
-  const device = await ort.env.webgpu.device;
-  if (!sameAdapter(adapter, device)) {
+  const device = session
+    ? await ort.env.webgpu.device
+    : await adapter.requestDevice({
+        requiredLimits: {
+          maxBufferSize: adapter.limits.maxBufferSize,
+          maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+        },
+      });
+  if (session && !sameAdapter(adapter, device)) {
     await session.release();
     throw Error(
       "The GPU runtime selected a different graphics adapter than the device check. Choose cloud rendering.",
     );
   }
+  // RGBA copies are converted back to planes with the source's own matrix and range.
   const { kr, kb, full, tags } = colour(space);
   const lo = full ? 0 : 16,
     yr = full ? 255 : 219,
     cr = full ? 255 : 224;
+  // Planes and model tensors use the canvas; the source sits in its top-left corner
+  // (transposed when portrait) with edges repeated into the padding.
+  const { srcW, srcH, transpose, workW, workH, outW, outH } = geo;
+  const width = geo.canvasW,
+    height = geo.canvasH;
   const count = width * height;
   const cw = width / 2,
     ch = height / 2,
     chroma = cw * ch;
-  const targetWidth = (targetHeight * 16) / 9;
-  const tw2 = targetWidth / 2,
-    th2 = targetHeight / 2;
+  const targetWidth = outW,
+    targetHeight = outH;
+  // Export rows are padded to whole 32-bit words; 16:9 sizes need no padding.
+  const lumaStride = Math.ceil(outW / 4) * 4,
+    chromaStride = Math.ceil(outW / 8) * 4;
+  const th2 = outH / 2;
   const frameBytes = count + 2 * chroma;
-  const outBytes = targetWidth * targetHeight * 1.5;
+  const outBytes = lumaStride * outH + chromaStride * outH;
+  const layout = [
+    { offset: 0, stride: lumaStride },
+    { offset: lumaStride * outH, stride: chromaStride },
+    { offset: lumaStride * outH + chromaStride * th2, stride: chromaStride },
+  ];
+  const srcCount = srcW * srcH,
+    srcChroma = srcCount / 4;
+  const uploadBytes = srcCount * 4;
   const cells = TW * TH;
-  const blockW = width / TW,
-    blockH = height / TH;
   const margin = RADIUS,
     interior = (TW - 2 * margin) * (TH - 4);
   const storage =
     GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
   const buffer = (size) => device.createBuffer({ size, usage: storage });
   // RGB tensors: source slots 0/1 and the midpoint (2).
-  const buffers = Array.from({ length: 3 }, () => buffer(count * 12));
+  const buffers = session ? Array.from({ length: 3 }, () => buffer(count * 12)) : [];
   const tensors = buffers.map((b) =>
     ort.Tensor.fromGpuBuffer(b, {
       dataType: "float32",
@@ -199,14 +233,14 @@ export async function createRenderer(
   const raw = buffer(frameBytes * 4);
   const scratch = buffer(frameBytes * 4);
   // Resized luma before the finishing filters.
-  const luma = buffer(targetWidth * targetHeight * 4);
+  const luma = buffer(lumaStride * targetHeight * 4);
   const params = device.createBuffer({
     size: 48,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   // Sharpening works at the source's pixel scale, measured in export pixels.
-  const spacing = Math.max(1, Math.round(targetHeight / height));
-  const upload = buffer(frameBytes);
+  const spacing = Math.max(1, Math.round(geo.scale));
+  const upload = buffer(uploadBytes);
   const packed = buffer(outBytes);
   const thumbs = buffer(cells * 8);
   const state = buffer(16);
@@ -268,24 +302,49 @@ export async function createRenderer(
       switch k { case 3:{return p0+d;} case 2:{return p1+0.5*d;} case 0:{return q0-d;} default:{return q1-0.5*d;} }
     }
     ${perPlane((base, w, h) => `edge(${base},${w},${h},x,y)`)}`;
-  const [unpackNV12, unpackI420, toRgb, toYuv, shrink, match, decide, emit,
+  const [unpackNV12, unpackI420, unpackRGBA, toRgb, toYuv, shrink, match, decide, emit,
     deblockH, deblockV, denoise, finish] =
     await Promise.all([
-      // Decoded bytes → float planes. NV12 interleaves U and V after the luma plane.
-      ...[true, false].map((nv12) =>
+      // Decoded bytes → float planes on the canvas. Each canvas pixel reads the source
+      // pixel at the same place (swapped when transposed), clamped into the source so the
+      // padding repeats its edges. NV12 interleaves U and V after the luma plane.
+      ...["NV12", "I420", "RGBA"].map((kind) =>
         compute(`
     @group(0) @binding(0) var<storage,read> bytes:array<u32>;
     @group(0) @binding(1) var<storage,read_write> yuv:array<f32>;
     fn byte(i:u32)->f32 {return f32((bytes[i>>2u]>>((i&3u)*8u))&255u);}
+    fn src(x:u32,y:u32,w:u32,h:u32)->vec2u {
+      ${transpose ? "return vec2u(min(y,w-1u),min(x,h-1u));" : "return vec2u(min(x,w-1u),min(y,h-1u));"}
+    }
+    fn rgb(x:u32,y:u32)->vec3f {
+      let s=src(x,y,${srcW}u,${srcH}u); let i=4u*(s.y*${srcW}u+s.x);
+      return vec3f(byte(i),byte(i+1u),byte(i+2u))/255.0;
+    }
     @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
       if(p.x>=${width}u || p.y>=${height}u){return;}
-      yuv[p.y*${width}u+p.x]=byte(p.y*${width}u+p.x);
+      ${
+        kind === "RGBA"
+          ? `let q=rgb(p.x,p.y);
+      yuv[p.y*${width}u+p.x]=dot(q,vec3f(${kr},${1 - kr - kb},${kb}))*${yr}.0+${lo}.0;`
+          : `let s=src(p.x,p.y,${srcW}u,${srcH}u);
+      yuv[p.y*${width}u+p.x]=byte(s.y*${srcW}u+s.x);`
+      }
       if(p.x>=${cw}u || p.y>=${ch}u){return;}
       let c=p.y*${cw}u+p.x;
       ${
-        nv12
-          ? `yuv[${count}u+c]=byte(${count}u+2u*c); yuv[${count + chroma}u+c]=byte(${count}u+2u*c+1u);`
-          : `yuv[${count}u+c]=byte(${count}u+c); yuv[${count + chroma}u+c]=byte(${count + chroma}u+c);`
+        kind === "RGBA"
+          ? `var u=0.0; var v=0.0;
+      for(var dy=0u;dy<2u;dy++){for(var dx=0u;dx<2u;dx++){
+        let q=rgb(2u*p.x+dx,2u*p.y+dy); let l=dot(q,vec3f(${kr},${1 - kr - kb},${kb}));
+        u+=(q.z-l)/${2 * (1 - kb)}; v+=(q.x-l)/${2 * (1 - kr)};
+      }}
+      yuv[${count}u+c]=u*0.25*${cr}.0+128.0; yuv[${count + chroma}u+c]=v*0.25*${cr}.0+128.0;`
+          : `let t=src(p.x,p.y,${srcW / 2}u,${srcH / 2}u); let k=t.y*${srcW / 2}u+t.x;
+      ${
+        kind === "NV12"
+          ? `yuv[${count}u+c]=byte(${srcCount}u+2u*k); yuv[${count + chroma}u+c]=byte(${srcCount}u+2u*k+1u);`
+          : `yuv[${count}u+c]=byte(${srcCount}u+k); yuv[${count + chroma}u+c]=byte(${srcCount + srcChroma}u+k);`
+      }`
       }
     }`),
       ),
@@ -334,11 +393,12 @@ export async function createRenderer(
     @group(0) @binding(1) var<storage,read_write> luma:array<f32>;
     @compute @workgroup_size(8,4) fn main(@builtin(global_invocation_id) p:vec3u) {
       if(p.x>=${TW}u || p.y>=${TH}u){return;}
+      // Blocks tile the source area of the canvas, not its padding.
+      let x0=p.x*${workW}u/${TW}u; let x1=(p.x+1u)*${workW}u/${TW}u;
+      let y0=p.y*${workH}u/${TH}u; let y1=(p.y+1u)*${workH}u/${TH}u;
       var sum=0.0;
-      for(var y=0u;y<${blockH}u;y++){for(var x=0u;x<${blockW}u;x++){
-        sum+=yuv[(p.y*${blockH}u+y)*${width}u+p.x*${blockW}u+x];
-      }}
-      luma[p.y*${TW}u+p.x]=clamp((sum/${blockW * blockH}.0-${lo}.0)/${yr}.0,0.0,1.0);
+      for(var y=y0;y<y1;y++){for(var x=x0;x<x1;x++){sum+=yuv[y*${width}u+x];}}
+      luma[p.y*${TW}u+p.x]=clamp((sum/f32((x1-x0)*(y1-y0))-${lo}.0)/${yr}.0,0.0,1.0);
     }`),
       compute(`
     ${STATE}
@@ -387,26 +447,30 @@ export async function createRenderer(
     fn Y(x:i32,y:i32)->f32 {if(flags.cut==1u){return hY(x,y);} return mY(x,y);}
     fn U(x:i32,y:i32)->f32 {if(flags.cut==1u){return hU(x,y);} return mU(x,y);}
     fn V(x:i32,y:i32)->f32 {if(flags.cut==1u){return hV(x,y);} return mV(x,y);}
+    // Output pixels are in the source's coded orientation; canvas reads swap axes when
+    // the source is transposed.
+    fn Yc(x:i32,y:i32)->f32 {return ${transpose ? "Y(y,x)" : "Y(x,y)"};}
+    fn UVc(x:i32,y:i32)->vec2f {return ${transpose ? "vec2f(U(y,x),V(y,x))" : "vec2f(U(x,y),V(x,y))"};}
     fn resizeY(x:u32,y:u32)->f32 {
       ${
-        targetHeight === height
-          ? "return Y(i32(x),i32(y));"
-          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${height}.0/${targetHeight}.0-0.5;
+        outH === srcH
+          ? "return Yc(i32(x),i32(y));"
+          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${srcH}.0/${outH}.0-0.5;
       let base=floor(uv); let f=uv-base; var s=0.0;
       for(var j=-1;j<=2;j++){for(var i=-1;i<=2;i++){
-        s+=Y(i32(base.x)+i,i32(base.y)+j)*cubic(f.x-f32(i))*cubic(f.y-f32(j));
+        s+=Yc(i32(base.x)+i,i32(base.y)+j)*cubic(f.x-f32(i))*cubic(f.y-f32(j));
       }} return s;`
       }
     }
     fn resizeUV(x:u32,y:u32)->vec2f {
       ${
-        targetHeight === height
-          ? "return vec2f(U(i32(x),i32(y)),V(i32(x),i32(y)));"
-          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${height}.0/${targetHeight}.0-0.5;
+        outH === srcH
+          ? "return UVc(i32(x),i32(y));"
+          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${srcH}.0/${outH}.0-0.5;
       let base=floor(uv); let f=uv-base; var s=vec2f(0);
       for(var j=-1;j<=2;j++){for(var i=-1;i<=2;i++){
         let w=cubic(f.x-f32(i))*cubic(f.y-f32(j)); let px=i32(base.x)+i; let py=i32(base.y)+j;
-        s+=vec2f(U(px,py),V(px,py))*w;
+        s+=UVc(px,py)*w;
       }} return s;`
       }
     }
@@ -415,16 +479,16 @@ export async function createRenderer(
       return b.x|(b.y<<8u)|(b.z<<16u)|(b.w<<24u);
     }
     @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
-      if(p.y<${targetHeight}u && p.x<${targetWidth / 4}u){
-        let x=4u*p.x; let i=p.y*${targetWidth}u+x;
+      if(p.y<${targetHeight}u && p.x<${lumaStride / 4}u){
+        let x=4u*p.x; let i=p.y*${lumaStride}u+x;
         luma[i]=resizeY(x,p.y); luma[i+1u]=resizeY(x+1u,p.y); luma[i+2u]=resizeY(x+2u,p.y); luma[i+3u]=resizeY(x+3u,p.y);
       }
-      if(p.y<${th2}u && p.x<${tw2 / 4}u){
+      if(p.y<${th2}u && p.x<${chromaStride / 4}u){
         let x=4u*p.x;
         let a=resizeUV(x,p.y); let b=resizeUV(x+1u,p.y); let c=resizeUV(x+2u,p.y); let d=resizeUV(x+3u,p.y);
-        let i=(p.y*${tw2}u+x)/4u;
-        out[${(targetWidth * targetHeight) / 4}u+i]=pack(vec4f(a.x,b.x,c.x,d.x));
-        out[${(targetWidth * targetHeight + tw2 * th2) / 4}u+i]=pack(vec4f(a.y,b.y,c.y,d.y));
+        let i=(p.y*${chromaStride}u+x)/4u;
+        out[${layout[1].offset / 4}u+i]=pack(vec4f(a.x,b.x,c.x,d.x));
+        out[${layout[2].offset / 4}u+i]=pack(vec4f(a.y,b.y,c.y,d.y));
       }
     }`),
       compute(deblock(false)),
@@ -467,7 +531,7 @@ export async function createRenderer(
     @group(0) @binding(0) var<storage,read> luma:array<f32>;
     @group(0) @binding(1) var<storage,read_write> out:array<u32>;
     @group(0) @binding(2) var<uniform> f:Filters;
-    fn L(x:i32,y:i32)->f32 {return luma[u32(clamp(y,0,${targetHeight - 1})*${targetWidth}+clamp(x,0,${targetWidth - 1}))];}
+    fn L(x:i32,y:i32)->f32 {return luma[u32(clamp(y,0,${targetHeight - 1})*${lumaStride}+clamp(x,0,${targetWidth - 1}))];}
     fn B(p:vec2f)->f32 {
       let b=floor(p); let t=p-b; let x=i32(b.x); let y=i32(b.y);
       return mix(mix(L(x,y),L(x+1,y),t.x),mix(L(x,y+1),L(x+1,y+1),t.x),t.y);
@@ -510,9 +574,9 @@ export async function createRenderer(
       return b.x|(b.y<<8u)|(b.z<<16u)|(b.w<<24u);
     }
     @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
-      if(p.y>=${targetHeight}u || p.x>=${targetWidth / 4}u){return;}
+      if(p.y>=${targetHeight}u || p.x>=${lumaStride / 4}u){return;}
       let x=i32(4u*p.x); let y=i32(p.y);
-      out[(p.y*${targetWidth}u+4u*p.x)/4u]=pack(vec4f(finish(x,y),finish(x+1,y),finish(x+2,y),finish(x+3,y)));
+      out[(p.y*${lumaStride}u+4u*p.x)/4u]=pack(vec4f(finish(x,y),finish(x+1,y),finish(x+2,y),finish(x+3,y)));
     }`),
     ]);
   const bind = (pipeline, resources) =>
@@ -523,9 +587,11 @@ export async function createRenderer(
   const whole = (b) => ({ buffer: b });
   const flags = whole(state);
   const uniforms = whole(params);
-  const unpackGroups = [unpackNV12, unpackI420].map((pipeline) =>
-    bind(pipeline, [whole(upload), whole(raw)]),
-  );
+  const unpackGroups = {
+    NV12: bind(unpackNV12, [whole(upload), whole(raw)]),
+    I420: bind(unpackI420, [whole(upload), whole(raw)]),
+    RGBA: bind(unpackRGBA, [whole(upload), whole(raw)]),
+  };
   const deblockGroups = [
     bind(deblockH, [whole(raw), whole(scratch), uniforms]),
     bind(deblockV, [whole(scratch), whole(raw), uniforms]),
@@ -534,10 +600,10 @@ export async function createRenderer(
     bind(denoise, [whole(raw), whole(planes[1 - slot]), flags, whole(planes[slot]), uniforms]),
   );
   const finishGroup = bind(finish, [whole(luma), whole(packed), uniforms]);
-  const rgbGroups = [0, 1].map((slot) =>
-    bind(toRgb, [whole(planes[slot]), whole(buffers[slot])]),
-  );
-  const yuvGroup = bind(toYuv, [whole(buffers[2]), whole(planes[2])]);
+  const rgbGroups = session
+    ? [0, 1].map((slot) => bind(toRgb, [whole(planes[slot]), whole(buffers[slot])]))
+    : [];
+  const yuvGroup = session && bind(toYuv, [whole(buffers[2]), whole(planes[2])]);
   const shrinkGroups = [0, 1].map((slot) => bind(shrink, [whole(raw), thumb(slot)]));
   const matchGroups = [0, 1].map((left) =>
     bind(match, [thumb(left), thumb(1 - left), flags]),
@@ -595,6 +661,7 @@ export async function createRenderer(
         format: "I420",
         codedWidth: targetWidth,
         codedHeight: targetHeight,
+        layout,
         timestamp,
         duration,
         colorSpace: tags,
@@ -605,6 +672,7 @@ export async function createRenderer(
   }
   let filters = NO_FILTERS,
     deblocking = false;
+  const reads = { planes: 0, rgba: 0 };
   function configure(strengths) {
     const values = filterParams(strengths);
     device.queue.writeBuffer(
@@ -620,6 +688,7 @@ export async function createRenderer(
     device,
     tags,
     configure,
+    reads,
     get filters() {
       return filters;
     },
@@ -692,13 +761,17 @@ export async function createRenderer(
     // temporal blend at a cut, and the midpoint draw reads it to hold the outgoing frame.
     // Everything stays on the GPU.
     async ingest(frame, slot, pair) {
-      host ??= new Uint8Array(frameBytes);
-      const nv12 = await copyPlanes(frame, host, width, height);
-      device.queue.writeBuffer(upload, 0, host);
+      host ??= new Uint8Array(uploadBytes);
+      let kind = "RGBA";
+      if (RAW_FORMATS.includes(frame.format))
+        kind = (await copyPlanes(frame, host, srcW, srcH)) ? "NV12" : "I420";
+      else await copyRgba(frame, host, srcW, srcH);
+      reads[kind === "RGBA" ? "rgba" : "planes"]++;
+      device.queue.writeBuffer(upload, 0, host, 0, kind === "RGBA" ? srcCount * 4 : Math.ceil(srcCount * 1.5 / 4) * 4);
       const encoder = device.createCommandEncoder();
       const x = Math.ceil(width / 8),
         y = Math.ceil(height / 8);
-      dispatch(encoder, nv12 ? unpackNV12 : unpackI420, unpackGroups[nv12 ? 0 : 1], x, y);
+      dispatch(encoder, { NV12: unpackNV12, I420: unpackI420, RGBA: unpackRGBA }[kind], unpackGroups[kind], x, y);
       dispatch(encoder, shrink, shrinkGroups[slot], TW / 8, TH / 4);
       if (pair) {
         dispatch(encoder, match, matchGroups[1 - slot], TW / 8, TH / 4);
@@ -709,7 +782,7 @@ export async function createRenderer(
         dispatch(encoder, deblockV, deblockGroups[1], x, y);
       }
       dispatch(encoder, denoise, denoiseGroups[slot], x, y);
-      dispatch(encoder, toRgb, rgbGroups[slot], x, y);
+      if (session) dispatch(encoder, toRgb, rgbGroups[slot], x, y);
       device.queue.submit([encoder.finish()]);
     },
     // Source frame indices that start a new shot, plus the unmatched fraction per pair.
@@ -734,14 +807,14 @@ export async function createRenderer(
         encoder,
         emit,
         emitGroups[slot][out],
-        Math.ceil(targetWidth / 32),
+        Math.ceil(lumaStride / 32),
         Math.ceil(targetHeight / 8),
       );
       dispatch(
         encoder,
         finish,
         finishGroup,
-        Math.ceil(targetWidth / 32),
+        Math.ceil(lumaStride / 32),
         Math.ceil(targetHeight / 8),
       );
       encoder.copyBufferToBuffer(packed, 0, target, 0, outBytes);
@@ -761,7 +834,7 @@ export async function createRenderer(
     },
     async close() {
       await Promise.allSettled(inFlight.map(({ mapped }) => mapped));
-      await session.release();
+      await session?.release();
       for (const b of [...buffers, ...planes, ...ring, raw, scratch, luma, params, upload, packed, thumbs, state, log])
         b.destroy();
     },

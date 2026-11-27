@@ -49,11 +49,18 @@ def test_upload_is_stored_privately_under_an_opaque_key(env: Env, client, clips)
     assert list((env.settings.work_dir / "incoming").iterdir()) == []
 
 
-def test_rejects_non_h264_codec(env: Env, client, clips):
+def test_hevc_mp4_is_accepted(client, clips):
     response = upload(client, clips["hevc"])
+    assert response.status_code == 201, response.text
+    assert response.json()["videoCodec"] == "hevc"
+
+
+def test_rejects_unsupported_codec(env: Env, client, formats):
+    response = upload(client, formats["mpeg4"])
     assert response.status_code == 422
     assert response.json()["code"] == "UNSUPPORTED_CODEC"
-    assert response.json()["details"]["videoCodec"] == "hevc"
+    assert response.json()["details"]["videoCodec"] == "mpeg4"
+    assert response.json()["details"]["allowed"] == ["av1", "h264", "hevc", "vp9"]
     _assert_nothing_stored(env)
 
 
@@ -109,7 +116,7 @@ def test_rejects_empty_and_missing_file(client):
 
 
 def test_error_bodies_do_not_leak_internals(env: Env, client, clips):
-    for name in ("hevc", "garbage", "notmp4"):
+    for name in ("truncated", "garbage", "notmp4"):
         text = upload(client, clips[name]).text
         assert str(env.settings.storage_root) not in text
         assert str(env.settings.work_dir) not in text

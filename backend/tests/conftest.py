@@ -88,6 +88,44 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     return out
 
 
+@pytest.fixture(scope="session")
+def formats(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """Capture formats beyond H.264 MP4: other containers, codecs, rates, timing and shapes."""
+    root = tmp_path_factory.mktemp("formats")
+    x265 = ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error"]
+    out: dict[str, Path] = {}
+
+    def make(name: str, *args: str) -> None:
+        out[name.rsplit(".", 1)[0]] = root / name
+        _ffmpeg(*args, str(root / name))
+
+    # Containers and codecs, each with an audio codec MP4 cannot always copy.
+    make("mov.mov", *_video("320x180", 1), *_audio(1), *H264, "-c:a", "pcm_s16le", "-f", "mov")
+    make("hevc.mkv", *_video("320x180", 1), *_audio(1), *x265, "-pix_fmt", "yuv420p", "-c:a", "libopus")
+    make("vp9.webm", *_video("320x180", 1), *_audio(1), "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8",
+         "-pix_fmt", "yuv420p", "-c:a", "libopus")
+    make("ts.ts", *_video("320x180", 1), *_audio(1), *H264, "-c:a", "aac", "-f", "mpegts")
+    make("hevc10.mp4", *_video("320x180", 1), *x265, "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1", "-an")
+    make("mpeg4.mp4", *_video("320x180", 1), "-c:v", "mpeg4", "-an")
+    # Timing: 25 FPS, and variable rate (frames 10-14 dropped, timestamps kept).
+    make("fps25.mp4", *_video("320x180", 1, rate=25), *H264, "-an")
+    make("vfr.mp4", *_video("320x180", 1), "-vf", "select='not(between(n,10,14))'", "-fps_mode", "vfr", *H264, "-an")
+    # Shape: anamorphic (4:3 pixels), interlaced, display-rotated portrait.
+    make("anamorphic.mp4", *_video("240x180", 1), "-vf", "setsar=4/3", *H264, "-an")
+    make("interlaced.mp4", *_video("320x180", 1, rate=60), "-vf", "tinterlace=interleave_top", *H264,
+         "-flags", "+ilme+ildct", "-an")
+    landscape = root / "landscape-720.mp4"
+    _ffmpeg(*_video("1280x720", 0.5), *_audio(0.5), *H264, "-c:a", "aac", "-shortest", str(landscape))
+    make("rotated.mp4", "-display_rotation", "90", "-i", str(landscape), "-c", "copy")
+    # Gameplay-sized shapes that need a canvas: 4:3 and portrait-coded, and a true 60 FPS capture.
+    make("gameplay43.mkv", *_video("960x720", 0.5), *_audio(0.5), *x265, "-pix_fmt", "yuv420p", "-c:a", "libopus")
+    make("genuine60.mp4", *_video("1280x720", 0.5, rate=60), *_audio(0.5), *H264, "-c:a", "aac", "-shortest")
+    # HDR10 tags on 10-bit HEVC (pixels are SDR test bars; only the tags matter for planning).
+    make("hdr.mp4", *_video("320x180", 0.5), "-vf", "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc",
+         *x265, "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1", "-an")
+    return out
+
+
 @dataclass
 class Env:
     settings: Settings
@@ -182,9 +220,10 @@ def client(env: Env) -> TestClient:
     return env.client()
 
 
-def upload(client: TestClient, path: Path, filename: str | None = None):
+def upload(client: TestClient, path: Path, filename: str | None = None, mode: str | None = None):
+    query = f"?mode={mode}" if mode else ""
     with open(path, "rb") as handle:
-        return client.post("/api/v1/uploads", files={"file": (filename or path.name, handle, "video/mp4")})
+        return client.post(f"/api/v1/uploads{query}", files={"file": (filename or path.name, handle, "video/mp4")})
 
 
 def create_job(client: TestClient, upload_id: str, **body):

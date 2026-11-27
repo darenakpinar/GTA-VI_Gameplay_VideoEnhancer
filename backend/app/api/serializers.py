@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from app.core.config import Settings
 from app.db.models import TERMINAL_STATUSES, EnhancementJob, JobStatus, MediaAsset
-from app.processing.base import EnhancementEngine, QualifiedInput, StageSpec
+from app.processing.base import EnhancementEngine, StageSpec
+from app.processing.conform import planned_output
 from app.schemas.api import (
     AudioOut,
     DimensionsOut,
@@ -78,7 +79,9 @@ def job_out(
     status = job.job_status
     engine = engines[job.engine]
     source = job.input_asset
-    width, height = QualifiedInput(source.width, source.height, job.upscale_factor, job.target_height).output_size
+    width, height = planned_output(
+        source.width, source.height, engine=job.engine, factor=job.upscale_factor, target=job.target_height
+    )
 
     output: OutputOut | None = None
     produced = job.output_asset

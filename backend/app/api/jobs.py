@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.errors import ApiError, not_found
 from app.db.models import TERMINAL_STATUSES, EnhancementJob, JobStatus
 from app.db.session import session_scope
-from app.processing.base import QualifiedInput
+from app.processing.conform import source_profile
 from app.processing.gameplay_engine import GAMEPLAY_ID
 from app.schemas.api import JobCreate, JobOut
 from app.services import jobs as job_service
@@ -118,9 +118,12 @@ def create_job(
     if created:
         try:
             source = (
-                QualifiedInput(job.input_asset.width, job.input_asset.height, job.upscale_factor, job.target_height)
+                source_profile(
+                    job.input_asset.width, job.input_asset.height,
+                    engine=GAMEPLAY_ID, factor=job.upscale_factor, target=job.target_height,
+                )
                 if info.id == GAMEPLAY_ID else None
-            )
+            )  # fmt: skip
             enqueue_job(redis, settings, job.id, engine_id=info.id, attempt_count=0, source=source)
         except QueueUnavailable:
             # Publication may have succeeded. The queued row is durable and

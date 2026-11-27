@@ -7,16 +7,21 @@ import {
   VideoSampleSource,
   EncodedPacketSink,
   EncodedAudioPacketSource,
+  AudioSampleSink,
+  AudioSampleSource,
+  canEncodeAudio,
 } from "./vendor/mediabunny.min.mjs";
-import { getAdapter, loadModel, createRenderer, copyPlanes } from "./gpu.mjs";
-import { measure, tune, NO_FILTERS } from "./tune.mjs";
 import {
-  openMp4,
-  inspect,
-  probeEncode,
-  encoderConfig,
-  timestamps,
-} from "./media.mjs";
+  getAdapter,
+  loadModel,
+  createRenderer,
+  copyPlanes,
+  copyRgba,
+  rgbaLuma,
+} from "./gpu.mjs";
+import { measure, tune, NO_FILTERS } from "./tune.mjs";
+import { openInput, inspect, probeEncode, encoderConfig, timestamps } from "./media.mjs";
+import { cadence, geometry, readMode, route } from "./source.mjs";
 import { pauseTime, Throughput } from "./timing.mjs";
 
 let active;
@@ -50,7 +55,8 @@ async function clearAbandoned() {
     );
   }
 }
-async function probe(height) {
+// Environment check. With a size, also confirm this device can encode it.
+async function probe(width, height, rate = 60) {
   if (
     !self.isSecureContext ||
     !self.VideoEncoder ||
@@ -61,7 +67,7 @@ async function probe(height) {
     throw Error("Open Studio over HTTPS in desktop Chrome or Edge.");
   const adapter = await getAdapter();
   await directory();
-  await probeEncode(height);
+  if (width) await probeEncode(width, height, rate);
   return adapter;
 }
 async function copyAudio(track, source, start, signal) {
@@ -77,6 +83,23 @@ async function copyAudio(track, source, start, signal) {
   source.close();
   return packets;
 }
+// Non-AAC audio (Opus, PCM, FLAC, AC-3, …) is decoded and re-encoded as AAC.
+async function convertAudio(track, source, start, signal) {
+  let samples = 0;
+  for await (const sample of new AudioSampleSink(track).samples()) {
+    try {
+      signal.throwIfAborted();
+      sample.setTimestamp(sample.timestamp - start);
+      if (sample.timestamp + sample.duration <= 0) continue;
+      await source.add(sample);
+      samples++;
+    } finally {
+      sample.close();
+    }
+  }
+  source.close();
+  return samples;
+}
 function pickStrengths(values) {
   return Object.fromEntries(
     Object.keys(NO_FILTERS)
@@ -84,11 +107,27 @@ function pickStrengths(values) {
       .map((key) => [key, Math.max(0, Math.min(100, values[key]))]),
   );
 }
+// Copy one decoded frame's luma (limited range) into `luma`.
+async function lumaOf(frame, host, luma, width, height) {
+  if (readMode(frame.format) === "rgba") {
+    await copyRgba(frame, host, width, height);
+    return rgbaLuma(host, luma);
+  }
+  await copyPlanes(frame, host, width, height);
+  luma.set(host.subarray(0, width * height));
+  return luma;
+}
+function frameBuffers(width, height) {
+  return {
+    host: new Uint8Array(width * height * 4),
+    luma: new Uint8Array(width * height),
+  };
+}
 // Pick filter strengths for this video from frames sampled across the whole clip and
 // the encode's bits per pixel (see tune.mjs).
 const SAMPLES = 8;
-async function analyse(video, times, width, height, rate, target, signal) {
-  const host = new Uint8Array(width * height * 1.5);
+async function analyse(video, times, width, height, rate, scale, signal) {
+  const { host, luma } = frameBuffers(width, height);
   const n = Math.min(SAMPLES, times.length);
   const picks = Array.from(
     { length: n },
@@ -101,49 +140,102 @@ async function analyse(video, times, width, height, rate, target, signal) {
       signal.throwIfAborted();
       const frame = sample.toVideoFrame();
       try {
-        await copyPlanes(frame, host, width, height);
+        await lumaOf(frame, host, luma, width, height);
       } finally {
         frame.close();
       }
     } finally {
       sample.close();
     }
-    stats.push(measure(host.subarray(0, width * height), width, height));
+    stats.push(measure(luma, width, height));
   }
   const { averageBitrate } = await video.computePacketStats();
   const bits = Number.isFinite(averageBitrate)
     ? averageBitrate / (width * height * rate)
     : null;
-  return tune(stats, target / height, bits);
+  return tune(stats, scale, bits);
+}
+// 50/60 FPS captures: mean absolute luma difference between consecutive frames, on a
+// 4-pixel lattice, to find frames repeated by a 25/30 FPS game recorded at 50/60.
+async function frameDifferences(video, width, height, signal) {
+  const { host, luma } = frameBuffers(width, height);
+  let previous = null;
+  const diffs = [];
+  for await (const sample of new VideoSampleSink(video).samples()) {
+    try {
+      signal.throwIfAborted();
+      const frame = sample.toVideoFrame();
+      try {
+        await lumaOf(frame, host, luma, width, height);
+      } finally {
+        frame.close();
+      }
+    } finally {
+      sample.close();
+    }
+    if (previous) {
+      let sum = 0,
+        n = 0;
+      for (let y = 0; y < height; y += 4)
+        for (let x = 0, i = y * width; x < width; x += 4, i += 4) {
+          sum += Math.abs(luma[i] - previous[i]);
+          n++;
+        }
+      diffs.push(sum / n);
+      previous.set(luma);
+    } else previous = luma.slice();
+  }
+  return diffs;
+}
+async function firstFrameFormat(video) {
+  const sample = await new VideoSampleSink(video).getSample(await video.getFirstTimestamp());
+  if (!sample) throw Error("The first video frame could not be decoded.");
+  try {
+    const frame = sample.toVideoFrame();
+    const format = frame.format;
+    frame.close();
+    return format;
+  } finally {
+    sample.close();
+  }
 }
 async function render(job, run) {
   const { file, id } = job,
     signal = run.controller.signal;
   if (!(file instanceof File) || file.size > 300 * 1024 * 1024)
-    throw Error("Choose an MP4 under 300 MB.");
-  const input = openMp4(file);
+    throw Error("Choose a video under 300 MB.");
+  const input = openInput(file);
   let device, renderer, output, verification, writable;
   try {
-    const { video, width, height, audio, times, rate, start } = await inspect(
-      input,
-      signal,
-    );
-    const target = job.height || height;
-    if (![height, 1440, 2160].includes(target))
-      throw Error("Unsupported output resolution.");
-    // Render on the adapter this probe qualified, not one ONNX Runtime picks itself.
-    const adapter = await probe(target);
-    emit(id, "Model download");
-    const { bytes, sha256, calibration } = await loadModel(height, signal);
+    const clip = await inspect(input, signal);
+    const { desc, video, audio, grid, times, start } = clip;
+    if (desc.decodable) desc.frameFormat = await firstFrameFormat(video);
+    const decision = route(desc, { aacEncode: await canEncodeAudio("aac") });
+    if (decision.path !== "local")
+      throw Error(`${decision.reasons.join(" ")} Choose cloud rendering.`);
+    const { width, height } = desc;
+    // 50/60 FPS: rebuild repeated frames, or only filter genuine 60.
+    let mode = "interpolate",
+      repeats = null;
+    if (grid.rate > 40) {
+      repeats = cadence(await frameDifferences(video, width, height, signal));
+      mode = repeats.kind === "repeated" ? "rebuild" : "filter";
+    }
+    const short = Math.min(width, height);
+    if (job.height && job.height < short)
+      throw Error("Choose an output at least as large as the source.");
+    const geo = geometry(desc, job.height > short ? job.height : null);
+    const outRate = mode === "interpolate" ? grid.rate * 2 : grid.rate;
+    const adapter = await probe(geo.outW, geo.outH, outRate);
+    let bytes = null,
+      sha256 = null,
+      calibration = null;
+    if (mode !== "filter") {
+      emit(id, "Model download");
+      ({ bytes, sha256, calibration } = await loadModel(geo.canvasH, signal));
+    }
     emit(id, "Warm-up");
-    renderer = await createRenderer(
-      bytes,
-      width,
-      height,
-      target,
-      adapter,
-      await video.getColorSpace(),
-    );
+    renderer = await createRenderer(bytes, geo, adapter, desc.colorSpace);
     device = renderer.device;
     device.lost.then((info) =>
       run.controller.abort(
@@ -156,7 +248,7 @@ async function render(job, run) {
     device.addEventListener("uncapturederror", (e) =>
       run.controller.abort(e.error),
     );
-    const parityMAE = await renderer.validate(calibration);
+    const parityMAE = bytes ? await renderer.validate(calibration) : null;
     signal.throwIfAborted();
     // `filters: "off"` renders without cleanup or finishing, for parity qualification;
     // an object of strengths (0–100) overrides the per-video tuning.
@@ -165,7 +257,7 @@ async function render(job, run) {
         ? { ...NO_FILTERS, measured: null }
         : job.filters && typeof job.filters === "object"
           ? { ...NO_FILTERS, ...pickStrengths(job.filters), measured: null }
-          : await analyse(video, times, width, height, rate, target, signal);
+          : await analyse(video, times, width, height, grid.rate, geo.scale, signal);
     renderer.configure(filters);
     const dir = await directory();
     const handle = await dir.getFileHandle(id, { create: true });
@@ -174,7 +266,7 @@ async function render(job, run) {
       format: new Mp4OutputFormat(),
       target: new StreamTarget(writable),
     });
-    const config = encoderConfig(target, rate * 2);
+    const config = encoderConfig(geo.outW, geo.outH, outRate);
     let completed = 0;
     let submitted = 0;
     const source = new VideoSampleSource({
@@ -185,14 +277,28 @@ async function render(job, run) {
       hardwareAcceleration: config.hardwareAcceleration,
       latencyMode: config.latencyMode,
     });
-    output.addVideoTrack(source, { frameRate: rate * 2 });
-    const sources = audio.map(() => {
-      const s = new EncodedAudioPacketSource("aac");
-      output.addAudioTrack(s);
-      return s;
+    output.addVideoTrack(source, {
+      frameRate: outRate,
+      rotation: desc.rotation,
+      flip: desc.flip,
     });
+    const tracks = await Promise.all(
+      audio.map(async (track) => {
+        const copy = (await track.getCodec()) === "aac";
+        const s = copy
+          ? new EncodedAudioPacketSource("aac")
+          : new AudioSampleSource({ codec: "aac", bitrate: 192_000 });
+        output.addAudioTrack(s);
+        return { track, source: s, copy };
+      }),
+    );
     await output.start();
-    const total = times.length * 2;
+    const slots = grid.slots;
+    const total = mode === "interpolate" ? slots.length * 2 : slots.length;
+    // How many grid slots show each source frame (0: dropped, 2+: repeated).
+    const uses = new Int32Array(times.length);
+    for (const i of slots) uses[i]++;
+    const origin = Math.max(0, grid.start - start);
     let cuts = [];
     async function encode(frame) {
       const sample = new VideoSample(frame);
@@ -204,12 +310,12 @@ async function render(job, run) {
     }
     // Frames leave a small GPU readback ring in order; encode each as it arrives.
     async function writeFrame(slot, out) {
-      const t = times[0] - start + submitted / (2 * rate);
+      const t = origin + submitted / outRate;
       const ready = await renderer.frame(
         slot,
         out,
         Math.round(t * 1e6),
-        Math.round((t + 1 / (2 * rate)) * 1e6) - Math.round(t * 1e6),
+        Math.round((t + 1 / outRate) * 1e6) - Math.round(t * 1e6),
       );
       submitted++;
       if (ready) await encode(ready);
@@ -217,48 +323,82 @@ async function render(job, run) {
     async function videoLoop() {
       let left = 0,
         seen = 0,
+        pending = 0,
+        previous = -1,
         effort = run.effort,
-        pending = null,
+        queued = null,
         busy = 0,
         lastDone = 0,
-        mark = performance.now();
+        mark = performance.now(),
+        index = -1;
       const pace = new Throughput();
       emit(id, "Rendering", { completed, total, eta: null });
       for await (const sample of new VideoSampleSink(video).samples()) {
         const begun = performance.now();
+        index++;
+        let ingested = false;
         try {
           signal.throwIfAborted();
           if (
-            Math.abs(sample.timestamp - times[seen]) > 0.000002 ||
-            seen >= times.length
+            index >= times.length ||
+            Math.abs(sample.timestamp - times[index]) > 0.000002
           )
             throw Error("Unexpected decoded presentation timestamp.");
-          const frame = sample.toVideoFrame();
-          try {
-            await renderer.ingest(frame, seen === 0 ? left : 1 - left, seen > 0);
-          } finally {
-            frame.close();
+          // Dropped by the grid, or (rebuild) a repeat of the frame before it.
+          const skip = uses[index] === 0 || (mode === "rebuild" && repeats.duplicate[index]);
+          if (!skip) {
+            const frame = sample.toVideoFrame();
+            try {
+              await renderer.ingest(frame, seen === 0 ? left : 1 - left, seen > 0);
+            } finally {
+              frame.close();
+            }
+            ingested = true;
           }
         } finally {
           sample.close();
         }
-        if (seen++ === 0) continue;
-        // ingest() queued the cut decision; it stays on the GPU, where the midpoint draw
-        // falls back to the outgoing frame, so nothing here waits on a readback.
-        await renderer.infer(left);
-        await writeFrame(left, left);
-        await writeFrame(2, left);
-        left = 1 - left;
-        // Let at most one earlier pair of GPU work stay queued instead of draining
-        // the queue every pair; the encoder queue bounds the rest. Each pair's GPU busy
-        // time runs from its first submit (or the previous pair's completion) to its own.
+        if (!ingested) {
+          if (mode === "rebuild") pending += uses[index];
+          continue;
+        }
+        const current = seen === 0 ? left : 1 - left;
+        if (mode === "interpolate" && seen > 0) {
+          // The previous frame's extra grid slots are held; its last slot gets a
+          // midpoint. ingest() queued the cut decision, which the midpoint draw reads on
+          // the GPU (it falls back to the outgoing frame), so nothing waits on a readback.
+          for (let r = 1; r < uses[previous]; r++) {
+            await writeFrame(left, left);
+            await writeFrame(left, left);
+          }
+          await renderer.infer(left);
+          await writeFrame(left, left);
+          await writeFrame(2, left);
+        } else if (mode === "rebuild") {
+          // A single repeated frame between two unique ones becomes their midpoint;
+          // longer runs hold the earlier frame.
+          if (seen > 0 && pending === 1) {
+            await renderer.infer(left);
+            await writeFrame(2, left);
+          } else for (let r = 0; r < pending; r++) await writeFrame(left, left);
+          await writeFrame(current, current);
+          pending = uses[index] - 1;
+        } else if (mode === "filter") {
+          for (let r = 0; r < uses[index]; r++) await writeFrame(current, current);
+        }
+        if (seen > 0) left = 1 - left;
+        previous = index;
+        seen++;
+        // Let at most one earlier step of GPU work stay queued instead of draining the
+        // queue every step; the encoder queue bounds the rest. Each step's GPU busy time
+        // runs from its first submit (or the previous step's completion) to its own.
         const done = device.queue.onSubmittedWorkDone().then(() => {
           const now = performance.now();
           busy = now - Math.max(begun, lastDone);
           lastDone = now;
         });
-        await pending;
-        pending = done;
+        await queued;
+        queued = done;
         if (effort !== run.effort) {
           pace.reset(run.effort / effort);
           effort = run.effort;
@@ -275,60 +415,91 @@ async function render(job, run) {
           eta: pace.eta(total, completed),
         });
       }
-      await pending;
-      if (seen !== times.length)
+      await queued;
+      if (index + 1 !== times.length)
         throw Error("The decoder dropped a source frame.");
-      ({ cuts } = await renderer.cuts(times.length - 1));
-      await writeFrame(left, left);
-      await writeFrame(left, left);
+      if (mode !== "filter") ({ cuts } = await renderer.cuts(seen - 1));
+      if (mode === "interpolate")
+        for (let r = 0; r < uses[previous]; r++) {
+          await writeFrame(left, left);
+          await writeFrame(left, left);
+        }
+      else if (mode === "rebuild")
+        for (let r = 0; r < pending; r++) await writeFrame(left, left);
       for (const frame of await renderer.drain()) await encode(frame);
       source.close();
     }
     const [, ...counts] = await Promise.all([
       videoLoop(),
-      ...audio.map((t, i) => copyAudio(t, sources[i], start, signal)),
+      ...tracks.map(({ track, source: s, copy }) =>
+        (copy ? copyAudio : convertAudio)(track, s, start, signal),
+      ),
     ]);
     emit(id, "Finalizing", { completed, total });
     await output.finalize();
     const result = await handle.getFile();
-    verification = openMp4(result);
+    verification = openInput(result);
     const check = await verification.getPrimaryVideoTrack(),
-      tracks = await verification.getAudioTracks();
+      exported = await verification.getAudioTracks();
     if (
       !check ||
       (await check.getCodec()) !== "avc" ||
-      (await check.getDisplayHeight()) !== target ||
-      (await check.getDisplayWidth()) !== config.width ||
-      tracks.length !== audio.length
+      (await check.getCodedWidth()) !== geo.outW ||
+      (await check.getCodedHeight()) !== geo.outH ||
+      (await check.getDisplayWidth()) !== geo.displayW ||
+      (await check.getDisplayHeight()) !== geo.displayH ||
+      exported.length !== audio.length
     )
       throw Error("Export verification failed for the output tracks.");
     const pts = await timestamps(check, total, signal);
-    const offset = times[0] - start;
     if (
       completed !== total || pts.length !== total ||
-      Math.abs(pts[0] - offset) > 1 / (rate * 2) ||
-      pts.some((t, i) => Math.abs(t - pts[0] - i / (rate * 2)) > 0.00001)
+      Math.abs(pts[0] - origin) > 1 / outRate ||
+      pts.some((t, i) => Math.abs(t - pts[0] - i / outRate) > 0.00001)
     )
       throw Error("Export frame timing verification failed.");
-    for (const [i, track] of tracks.entries()) {
+    for (const [i, track] of exported.entries()) {
+      // Re-encoded AAC starts with encoder priming (2048 samples, stored before zero and
+      // dropped by players) and ends padded to a whole AAC frame.
+      const slack = 1 / outRate;
+      const priming = tracks[i].copy ? 0 : 0.05;
+      const first = [await track.getFirstTimestamp(), (await audio[i].getFirstTimestamp()) - start];
+      const end = [await track.computeDuration(), (await audio[i].computeDuration()) - start];
       if (
         (await track.getCodec()) !== "aac" ||
-        Math.abs(
-          (await track.getFirstTimestamp()) -
-            ((await audio[i].getFirstTimestamp()) - start),
-        ) >
-          1 / (rate * 2) ||
-        Math.abs(
-          (await track.computeDuration()) -
-            ((await audio[i].computeDuration()) - start),
-        ) >
-          1 / (rate * 2) ||
-        (await timestamps(track, counts[i], signal)).length !== counts[i]
+        first[0] - first[1] > slack ||
+        first[1] - first[0] > slack + priming ||
+        end[1] - end[0] > slack ||
+        end[0] - end[1] > slack + priming ||
+        (tracks[i].copy &&
+          (await timestamps(track, counts[i], signal)).length !== counts[i])
       )
-        throw Error("AAC verification failed.");
+        throw Error(
+          `AAC verification failed (track ${i + 1}: start ${first.map((t) => t.toFixed(3)).join(" vs ")}, end ${end.map((t) => t.toFixed(3)).join(" vs ")}).`,
+        );
     }
     signal.throwIfAborted();
-    return { result, completed, total, sha256, parityMAE, cuts, filters };
+    return {
+      result,
+      completed,
+      total,
+      sha256,
+      parityMAE,
+      cuts,
+      filters,
+      source: {
+        container: desc.container,
+        codec: desc.codec,
+        read: renderer.reads.rgba ? (renderer.reads.planes ? "mixed" : "rgba") : "planes",
+        rotation: desc.rotation,
+        vfr: grid.vfr,
+        rate: grid.rate,
+        cadence: repeats?.kind ?? null,
+        mode,
+        width: geo.outW,
+        height: geo.outH,
+      },
+    };
   } finally {
     run.controller.abort();
     if (output && output.state !== "finalized" && output.state !== "canceled")
@@ -351,7 +522,8 @@ self.onmessage = async ({ data }) => {
     active.controller.abort(new DOMException("Render canceled.", "AbortError"));
   if (command === "probe") {
     try {
-      await probe(data.height);
+      // A 16:9 frame with this short edge stands in until the clip's exact size is known.
+      await probe(data.height ? Math.round((data.height * 8) / 9) * 2 : 0, data.height);
       await clearAbandoned();
       emit(id, "Available");
     } catch (e) {
