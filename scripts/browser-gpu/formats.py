@@ -174,11 +174,12 @@ def check(source, export):
     if abs(float(Fraction(video["avg_frame_rate"])) - rate) > 0.01:
         problems.append(f"rate: got {video['avg_frame_rate']}, expected {rate:.3f}")
     shift = {}
-    if not info.get("hdr"):
+    # The cinematic grade moves levels on purpose; everything else is still checked.
+    if done.get("style") != "cinematic":
         a, b = means(source), means(export)
         shift = {p: round(b[p] - a[p], 2) for p in a}
         problems += [f"mean {p} shifted {v:+.2f}" for p, v in shift.items() if abs(v) > 1.0]
-    print(json.dumps(dict(source=Path(source).name, mode=info["mode"], read=info["read"], cadence=info["cadence"],
+    print(json.dumps(dict(source=Path(source).name, style=done.get("style", "standard"), mode=info["mode"], read=info["read"], cadence=info["cadence"],
                           vfr=info["vfr"], size=f'{info["width"]}x{info["height"]}', rate=rate, level_shift=shift,
                           passed=not problems, problems=problems)))
     return not problems

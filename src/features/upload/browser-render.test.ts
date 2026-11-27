@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { idleTime, pauseTime, Throughput } from "../../../public/browser-gpu/timing.mjs";
-import { filterParams, measure, NO_FILTERS, tune } from "../../../public/browser-gpu/tune.mjs";
+import { filterParams, gradeChroma, gradeLuma, measure, NO_FILTERS, tune } from "../../../public/browser-gpu/tune.mjs";
 
 describe("local render timing", () => {
   it("paces completed GPU batches at 25, 50 and 100 percent", () => {
@@ -133,5 +133,46 @@ describe("per-video filter tuning", () => {
     const full = filterParams({ compression: 100, noise: 100, sharpen: 100, detail: 100, dehalo: 100, antialias: 100 });
     expect(full.alpha).toBeGreaterThan(0);
     expect(full.margin).toBe(0);
+  });
+});
+
+describe("cinematic grade", () => {
+  const codes = (t: number) => (gradeLuma(t) - t) * 219;
+  it("is off for the standard style", () => {
+    expect(filterParams(NO_FILTERS).grade).toBe(0);
+    expect(filterParams(NO_FILTERS, "cinematic").grade).toBe(1);
+    expect(gradeLuma(0.3, 0)).toBe(0.3);
+    expect(gradeChroma(140, 110, 0.8, 0)).toEqual([140, 110]);
+  });
+  it("is a monotonic S-curve that keeps black and white in range", () => {
+    let last = -1;
+    for (let i = 0; i <= 1000; i++) {
+      const y = gradeLuma(i / 1000);
+      expect(y).toBeGreaterThan(last);
+      last = y;
+    }
+    expect(gradeLuma(0)).toBeGreaterThan(0);
+    expect(gradeLuma(1)).toBeLessThan(1);
+  });
+  it("deepens shadows, holds mid-grey and brightens highlights", () => {
+    expect(codes(0.2)).toBeLessThan(-3);
+    expect(Math.abs(codes(0.45))).toBeLessThan(1);
+    expect(codes(0.7)).toBeGreaterThan(5);
+  });
+  it("tones shadows teal and highlights warm, leaving mid-grey neutral", () => {
+    const [su, sv] = gradeChroma(128, 128, 0.1);
+    const [hu, hv] = gradeChroma(128, 128, 0.9);
+    expect(su).toBeGreaterThan(128);
+    expect(sv).toBeLessThan(128);
+    expect(hu).toBeLessThan(128);
+    expect(hv).toBeGreaterThan(128);
+    const [mu, mv] = gradeChroma(128, 128, 0.47);
+    expect(Math.abs(mu - 128) + Math.abs(mv - 128)).toBeLessThan(0.5);
+  });
+  it("lifts saturation of muted colours more than strong ones", () => {
+    const muted = gradeChroma(138, 128, 0.47)[0] - 128;
+    const strong = gradeChroma(198, 128, 0.47)[0] - 128;
+    expect(muted / 10).toBeGreaterThan(1.05);
+    expect(strong / 70).toBeLessThan(1.01);
   });
 });

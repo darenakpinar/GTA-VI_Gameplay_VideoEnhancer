@@ -258,7 +258,9 @@ async function render(job, run) {
         : job.filters && typeof job.filters === "object"
           ? { ...NO_FILTERS, ...pickStrengths(job.filters), measured: null }
           : await analyse(video, times, width, height, grid.rate, geo.scale, signal);
-    renderer.configure(filters);
+    // "cinematic" adds the film-look grade (tune.mjs GRADE) to every exported frame.
+    const style = job.style === "cinematic" ? "cinematic" : "standard";
+    renderer.configure(filters, style);
     const dir = await directory();
     const handle = await dir.getFileHandle(id, { create: true });
     writable = await handle.createWritable();
@@ -487,6 +489,7 @@ async function render(job, run) {
       parityMAE,
       cuts,
       filters,
+      style,
       source: {
         container: desc.container,
         codec: desc.codec,

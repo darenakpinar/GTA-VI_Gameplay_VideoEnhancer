@@ -1,5 +1,5 @@
 import * as ort from "./vendor/ort.webgpu.min.mjs";
-import { filterParams, NO_FILTERS } from "./tune.mjs";
+import { filterParams, GRADE, NO_FILTERS } from "./tune.mjs";
 import { RAW_FORMATS } from "./source.mjs";
 
 ort.env.wasm.numThreads = 1;
@@ -142,8 +142,24 @@ export function rgbaLuma(rgba, out) {
 
 // Uniform layout shared by the filter shaders; see filterParams() in tune.mjs.
 const FILTER_KEYS = ["alpha", "beta", "tc", "spatial", "chroma", "blend", "motion",
-  "sharpen", "detail", "margin", "antialias"];
-const FILTERS = `struct Filters { ${FILTER_KEYS.map((k) => `${k}:f32`).join(", ")}, pad:f32 }`;
+  "sharpen", "detail", "margin", "antialias", "grade"];
+const FILTERS = `struct Filters { ${FILTER_KEYS.map((k) => `${k}:f32`).join(", ")} }`;
+const f32 = (v) => (Number.isInteger(v) ? `${v}.0` : String(v));
+// Cinematic grade (tune.mjs GRADE): luma S-curve and chroma split toning, blended by f.grade.
+const GRADE_WGSL = `
+    fn gradeY(t:f32)->f32 {
+      let x=clamp(t,0.0,1.0); let p=${f32(GRADE.pivot)}; let c=${f32(GRADE.contrast)};
+      var s=0.0;
+      if(x<p){s=p*pow(x/p,c);} else {s=1.0-(1.0-p)*pow((1.0-x)/(1.0-p),c);}
+      return t+f.grade*(${f32(GRADE.lift)}+${f32(1 - GRADE.lift - GRADE.rolloff)}*s-t);
+    }
+    fn gradeUV(uv:vec2f,t:f32)->vec2f {
+      let d=uv-128.0;
+      let boost=1.0+f.grade*${f32(GRADE.saturation)}*(1.0-smoothstep(${f32(GRADE.saturated[0])},${f32(GRADE.saturated[1])},length(d)));
+      let shadow=1.0-smoothstep(${f32(GRADE.shadows[0])},${f32(GRADE.shadows[1])},t);
+      let highlight=smoothstep(${f32(GRADE.highlights[0])},${f32(GRADE.highlights[1])},t);
+      return 128.0+d*boost+f.grade*(vec2f(${f32(GRADE.teal[0])},${f32(GRADE.teal[1])})*shadow+vec2f(${f32(GRADE.warm[0])},${f32(GRADE.warm[1])})*highlight);
+    }`;
 
 // geo: geometry() from source.mjs (coded source size, model canvas, transpose, output
 // size). bytes: the model, or null for filter-only rendering (no interpolation).
@@ -441,6 +457,9 @@ export async function createRenderer(bytes, geo, adapter, space) {
     @group(0) @binding(2) var<storage,read> flags:Flags;
     @group(0) @binding(3) var<storage,read_write> out:array<u32>;
     @group(0) @binding(4) var<storage,read_write> luma:array<f32>;
+    ${FILTERS}
+    @group(0) @binding(5) var<uniform> f:Filters;
+    ${GRADE_WGSL}
     ${readers("primary", "m")}
     ${readers("held", "h")}
     ${CUBIC}
@@ -474,6 +493,12 @@ export async function createRenderer(bytes, geo, adapter, space) {
       }} return s;`
       }
     }
+    // Normalised source luma under an export chroma sample (the centre of its 2×2 export
+    // pixels), read once at source resolution: the grade only needs its tone, not detail.
+    fn lumaAt(x:u32,y:u32)->f32 {
+      let s=(vec2f(f32(2u*x),f32(2u*y))+1.0)*${srcH}.0/${outH}.0-0.5;
+      return (Yc(i32(round(s.x)),i32(round(s.y)))-${lo}.0)/${yr}.0;
+    }
     fn pack(v:vec4f)->u32 {
       let b=vec4u(clamp(round(v),vec4f(0),vec4f(255)));
       return b.x|(b.y<<8u)|(b.z<<16u)|(b.w<<24u);
@@ -485,7 +510,11 @@ export async function createRenderer(bytes, geo, adapter, space) {
       }
       if(p.y<${th2}u && p.x<${chromaStride / 4}u){
         let x=4u*p.x;
-        let a=resizeUV(x,p.y); let b=resizeUV(x+1u,p.y); let c=resizeUV(x+2u,p.y); let d=resizeUV(x+3u,p.y);
+        var a=resizeUV(x,p.y); var b=resizeUV(x+1u,p.y); var c=resizeUV(x+2u,p.y); var d=resizeUV(x+3u,p.y);
+        if(f.grade>0.0){
+          a=gradeUV(a,lumaAt(x,p.y)); b=gradeUV(b,lumaAt(x+1u,p.y));
+          c=gradeUV(c,lumaAt(x+2u,p.y)); d=gradeUV(d,lumaAt(x+3u,p.y));
+        }
         let i=(p.y*${chromaStride}u+x)/4u;
         out[${layout[1].offset / 4}u+i]=pack(vec4f(a.x,b.x,c.x,d.x));
         out[${layout[2].offset / 4}u+i]=pack(vec4f(a.y,b.y,c.y,d.y));
@@ -531,6 +560,7 @@ export async function createRenderer(bytes, geo, adapter, space) {
     @group(0) @binding(0) var<storage,read> luma:array<f32>;
     @group(0) @binding(1) var<storage,read_write> out:array<u32>;
     @group(0) @binding(2) var<uniform> f:Filters;
+    ${GRADE_WGSL}
     fn L(x:i32,y:i32)->f32 {return luma[u32(clamp(y,0,${targetHeight - 1})*${lumaStride}+clamp(x,0,${targetWidth - 1}))];}
     fn B(p:vec2f)->f32 {
       let b=floor(p); let t=p-b; let x=i32(b.x); let y=i32(b.y);
@@ -567,7 +597,9 @@ export async function createRenderer(bytes, geo, adapter, space) {
         let h=c-blur;
         v+=f.sharpen*sign(h)*max(abs(h)-0.5,0.0);
       }
-      return clamp(v,lo-f.margin,hi+f.margin);
+      v=clamp(v,lo-f.margin,hi+f.margin);
+      if(f.grade>0.0){v=gradeY((v-${lo}.0)/${yr}.0)*${yr}.0+${lo}.0;}
+      return v;
     }
     fn pack(v:vec4f)->u32 {
       let b=vec4u(clamp(round(v),vec4f(0),vec4f(255)));
@@ -618,6 +650,7 @@ export async function createRenderer(bytes, geo, adapter, space) {
         flags,
         whole(packed),
         whole(luma),
+        uniforms,
       ]),
     ),
   );
@@ -671,16 +704,14 @@ export async function createRenderer(bytes, geo, adapter, space) {
     }
   }
   let filters = NO_FILTERS,
+    style = "standard",
     deblocking = false;
   const reads = { planes: 0, rgba: 0 };
-  function configure(strengths) {
-    const values = filterParams(strengths);
-    device.queue.writeBuffer(
-      params,
-      0,
-      new Float32Array([...FILTER_KEYS.map((k) => values[k]), 0]),
-    );
+  function configure(strengths, look = "standard") {
+    const values = filterParams(strengths, look);
+    device.queue.writeBuffer(params, 0, new Float32Array(FILTER_KEYS.map((k) => values[k])));
     filters = strengths;
+    style = look;
     deblocking = values.alpha > 0;
   }
   configure(NO_FILTERS);
@@ -691,6 +722,9 @@ export async function createRenderer(bytes, geo, adapter, space) {
     reads,
     get filters() {
       return filters;
+    },
+    get style() {
+      return style;
     },
     async validate(reference) {
       const generate = await compute(`

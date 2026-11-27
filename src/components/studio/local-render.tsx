@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { FrameLoader } from "@/components/ui/frame-loader";
 import { FIRST_RUN_DOWNLOAD_MB, formatEta, LOCAL_STAGES } from "@/features/enhancement/local-render";
 import { cn } from "@/lib/utils";
+import type { RenderStyle } from "@/types/enhancement";
 
 type Event = {
   id: string;
@@ -92,6 +93,7 @@ export function LocalRender({
   file,
   onResult,
   height,
+  style = "standard",
   disabled,
   issue,
   onPhase,
@@ -100,6 +102,8 @@ export function LocalRender({
   file: File | null;
   onResult: (url: string) => void;
   height: number;
+  /** "cinematic" adds the film-look grade. */
+  style?: RenderStyle;
   disabled: boolean;
   issue: string | null;
   onPhase: (value: "PROCESSING" | "COMPLETE" | "ERROR" | null) => void;
@@ -190,7 +194,7 @@ export function LocalRender({
     void navigator.locks
       .request(scope + "-" + id, async () => {
         if (active.current?.id === id)
-          w.postMessage({ command: "start", id, file, height, effort });
+          w.postMessage({ command: "start", id, file, height, effort, style });
         await lifetime;
       })
       .catch((e) => fail(String(e)));

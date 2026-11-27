@@ -430,10 +430,11 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
                 }}
                 disabled={busy}
                 local={local}
+                onStyleChange={(style) => setSettings({ ...settings, style })}
               />
             )}
             {local ? <LocalRender key={selection} file={file} onResult={setLocalResult}
-              height={localTarget} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
+              height={localTarget} style={local ? settings.style ?? "standard" : "standard"} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
               issue={!probe ? "Checking device support…" : probe.error ?? (metadata?.local && metadata.local.path !== "local"
                 ? `${metadata.local.reasons.join(" ")}${metadata.local.path === "cloud" ? " Render it in the cloud." : ""}`
                 : null)} /> : <>
@@ -567,7 +568,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
 
         {local && localResult && inspection?.status === "ready" && <div className="min-w-0 lg:col-start-1 lg:row-start-2">
           <VideoComparison original={{src:inspection.url,label:"Original"}} enhanced={{src:localResult,label:"GPU export"}}
-            download={{href:localResult,fileName:(file?.name.replace(/\.[^.]+$/,"") || "gameplay")+`-${exportRate.fileSuffix}.mp4`}} />
+            download={{href:localResult,fileName:(file?.name.replace(/\.[^.]+$/,"") || "gameplay")+`-${exportRate.fileSuffix}${settings.style === "cinematic" ? "-cinematic" : ""}.mp4`}} />
         </div>}
         {!local && job && job.status !== "canceled" && (
           <div ref={activityRef} className="min-w-0 scroll-mt-24 scroll-mb-6 lg:col-start-1 lg:row-start-2">
