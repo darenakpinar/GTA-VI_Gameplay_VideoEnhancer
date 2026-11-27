@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowUpRight, Clapperboard, Cloud, Cpu, FlaskConical, LayoutDashboard, Loader2, RefreshCw, ServerCrash, Sparkles, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -98,6 +99,8 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const uploadAbort = useRef<AbortController | null>(null);
   const [canceling, setCanceling] = useState(false);
   const [submitError, setSubmitError] = useState<APIError | null>(null);
+  const submitErrorRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
   const [simulateFailure, setSimulateFailure] = useState(false);
   const failureSwitchId = useId();
   const activityRef = useRef<HTMLDivElement>(null);
@@ -110,6 +113,11 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     activityRef.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
   }, [runId]);
+
+  // Make sure a failed start is seen, even when the error lands below the fold.
+  useEffect(() => {
+    if (submitError) submitErrorRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [submitError]);
 
   const job = run && run.file === file ? (jobs.find((candidate) => candidate.id === run.jobId) ?? null) : null;
   const phase = (local && localPhase) || deriveStudioPhase(inspection, local ? null : job, uploadProgress !== null);
@@ -190,6 +198,8 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
       });
       setRun({ jobId: created.id, file });
       setSimulateFailure(false); // one-shot: it applies to the run that was just started
+      // A started gameplay job is followed on the Dashboard (queue position, progress, result or error).
+      if (gameplay) router.push("/dashboard");
     } catch (cause) {
       const error = toApiError(cause);
       if (error.code !== "ABORTED") {
@@ -512,9 +522,18 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
               </p>
             )}
             {submitError && (
-              <p role="alert" className="mt-3 rounded-lg border border-red-400/30 bg-red-950/40 px-3 py-2 text-xs text-red-200">
-                {submitError.message}
-              </p>
+              <div
+                ref={submitErrorRef}
+                role="alert"
+                data-testid="submit-error"
+                className="mt-3 flex items-start gap-2.5 rounded-lg border border-red-400/30 bg-red-950/40 px-3 py-2.5 text-sm text-red-200"
+              >
+                <ServerCrash aria-hidden className="mt-0.5 size-4 shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-medium text-red-100">The render couldn&apos;t start</p>
+                  <p className="mt-0.5 text-xs leading-relaxed">{submitError.message}</p>
+                </div>
+              </div>
             )}
 
             {IS_DEMO_MODE && !gameplay && (
