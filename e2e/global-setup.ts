@@ -16,7 +16,7 @@ const h264 = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"];
 
 export default function globalSetup() {
   fs.mkdirSync(FIXTURE_DIR, { recursive: true });
-  if (["valid", "slow", "truncated", "hevc"].every((name) => fs.existsSync(clip(name as "valid")))) return;
+  if (["valid", "slow", "truncated", "hevc", "mpeg4"].every((name) => fs.existsSync(clip(name as "valid")))) return;
 
   // 640x360, 3 s, noisy, H.264 + AAC, index first so the browser can read it.
   ffmpeg(...pattern("640x360", 3), ...tone(3), "-vf", "noise=alls=12:allf=t", ...h264, "-c:a", "aac", "-shortest", "-movflags", "+faststart", clip("valid"));
@@ -27,6 +27,8 @@ export default function globalSetup() {
     "-b:v", "8M", "-maxrate", "8M", "-bufsize", "16M", "-an", "-movflags", "+faststart", clip("slow"),
   );
   ffmpeg(...pattern("640x360", 2), "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-an", clip("hevc"));
+  // MPEG-4 Part 2: a codec neither the browser renderer nor the backend accepts.
+  ffmpeg(...pattern("640x360", 2), "-c:v", "mpeg4", "-pix_fmt", "yuv420p", "-an", clip("mpeg4"));
   // A genuine MP4 whose index promises 3 s but whose media data stops early:
   // it reads fine as metadata and breaks when it is actually processed.
   const whole = fs.readFileSync(clip("valid"));

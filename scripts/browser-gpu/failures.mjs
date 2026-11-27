@@ -45,17 +45,28 @@ try {
       }finally{worker.terminate();}
     });
   }
+  // Inputs local rendering must refuse (with the reason Studio shows), leaving no scratch file.
   for(const [name,args,expected] of [
-    ["60",["-vf","fps=60"],/already 60/],
-    ["vfr",["-vf","select='not(eq(n,4))'","-fps_mode","vfr"],/Variable frame rate/],
     ["hdr",["-c:v","copy","-bsf:v","h264_metadata=colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9"],/HDR/],
-    ["interlaced",["-flags","+ilme+ildct","-x264-params","tff=1"],/progressive/],
-    ["hevc",["-c:v","libx265","-tag:v","hvc1"],/H.264/],
+    ["interlaced",["-flags","+ilme+ildct","-x264-params","tff=1"],/Interlaced/],
+    ["15fps",["-vf","fps=15"],/Unsupported frame rate/],
+    ["ultrawide",["-vf","scale=2560:1080"],/larger than 1920×1080/],
   ]){
     const file=path.join(temp,name+".mp4");
     execFileSync("ffmpeg",["-v","error","-i",valid,"-t","0.4","-an","-c:v","libx264",...args,file],{stdio:"pipe"});
     const result=await attempt(file);
     assert.match(result.error,expected);assert.ok(!result.published && !result.scratch);
+  }
+  // Inputs that used to be refused and now render: repeated-frame 60 FPS, VFR, HEVC.
+  for(const [name,args] of [
+    ["60",["-vf","fps=60"]],
+    ["vfr",["-vf","select='not(eq(n,4))'","-fps_mode","vfr"]],
+    ["hevc",["-c:v","libx265","-tag:v","hvc1","-x265-params","log-level=error"]],
+  ]){
+    const file=path.join(temp,name+".mp4");
+    execFileSync("ffmpeg",["-v","error","-i",valid,"-t","0.4","-an","-c:v","libx264",...args,file],{stdio:"pipe"});
+    const result=await attempt(file);
+    assert.equal(result.stage,"Complete",`${name}: ${result.error}`);
   }
   for(const kind of ["loss","oom"]){
     fault=kind;
@@ -64,5 +75,5 @@ try {
   }
   fault=null;
   assert.equal((await attempt(valid)).stage,"Complete");
-  console.log("Five unsupported inputs and both GPU faults passed. Retry produced a verified export.");
+  console.log("Four refused inputs, three newly accepted inputs and both GPU faults passed. Retry produced a verified export.");
 } finally {await browser.close();await rm(temp,{recursive:true,force:true});}

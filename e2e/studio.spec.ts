@@ -224,10 +224,10 @@ test("an unsupported codec is refused in the browser and never uploaded", async 
   page.on("request", (request) => {
     if (request.url().endsWith("/api/v1/uploads") && request.method() === "POST") uploads += 1;
   });
-  await loadClip(page, clip("hevc"));
+  await loadClip(page, clip("mpeg4"));
 
   await expect(page.getByTestId("studio-phase")).toHaveText("ERROR");
-  // Chromium either cannot decode HEVC at all, or reads it and we reject the codec.
+  // Chromium either cannot read MPEG-4 Part 2 at all, or reads it and we reject the codec.
   const issue = page.locator("[data-code]").first();
   await expect(issue).toBeVisible();
   expect(["CODEC_NOT_SUPPORTED", "UNREADABLE"]).toContain(await issue.getAttribute("data-code"));
@@ -240,7 +240,7 @@ test("the server enforces the rules even when the browser's checks are bypassed"
   // Post straight to the API, as a client that skipped the Studio's validation would.
   const response = await page.context().request.post(`${API_URL}/api/v1/uploads`, {
     headers: { Origin: new URL(page.url()).origin },
-    multipart: { file: { name: "pretend-h264.mp4", mimeType: "video/mp4", buffer: (await import("node:fs")).readFileSync(clip("hevc")) } },
+    multipart: { file: { name: "pretend-h264.mp4", mimeType: "video/mp4", buffer: (await import("node:fs")).readFileSync(clip("mpeg4")) } },
   });
   expect(response.status()).toBe(422);
   expect((await response.json()).code).toBe("UNSUPPORTED_CODEC");

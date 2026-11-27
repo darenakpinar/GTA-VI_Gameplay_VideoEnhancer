@@ -35,22 +35,28 @@ export async function timestamps(track, limit, signal) {
   }
   return points.sort((a, b) => a - b);
 }
-// Interlaced H.264 is flagged in its sequence header. Other codecs used for captures are
-// progressive in practice; the cloud path deinterlaces anything else.
-async function interlaced(video) {
-  if ((await video.getCodec()) !== "avc") return false;
+// H.264 sequence headers flag interlacing and can carry an HDR transfer (PQ 16, HLG 18)
+// that the container does not repeat. Other capture codecs are progressive in practice,
+// and their HDR signalling is read from the container; the cloud handles anything else.
+async function avcFlags(video) {
+  if ((await video.getCodec()) !== "avc") return { interlaced: false, hdr: false };
   const config = await video.getDecoderConfig();
   const sps = deserializeAvcDecoderConfigurationRecord(
     new Uint8Array(config?.description ?? []),
   )?.sequenceParameterSets;
   const headers = sps?.map(parseAvcSps) ?? [];
-  return headers.some((header) => header?.frameMbsOnlyFlag !== 1);
+  return {
+    interlaced: headers.some((header) => header?.frameMbsOnlyFlag !== 1),
+    hdr: headers.some((header) => [16, 18].includes(header?.transferCharacteristics)),
+  };
 }
 // Describe the clip and lay its frames on a constant-rate grid. Throws only for clips no
 // path can render; whether this browser can is decided by route() in source.mjs.
 export async function inspect(input, signal) {
   const desc = await describe(input);
-  desc.interlaced = await interlaced((await input.getVideoTracks())[0]);
+  const flags = await avcFlags((await input.getVideoTracks())[0]);
+  desc.interlaced = flags.interlaced;
+  desc.hdr ||= flags.hdr;
   if (desc.duration > MAX_SECONDS + 0.00001)
     throw Error(`Trim the clip to ${MAX_SECONDS} seconds.`);
   const [video] = await input.getVideoTracks();
