@@ -1,8 +1,9 @@
 "use client";
 
 import { useId } from "react";
-import { ArrowRight, AudioLines, Expand, Gauge, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, AudioLines, Crop, Expand, Gauge, SlidersHorizontal } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
 import { computeOutputDimensions } from "@/features/enhancement/presets";
 import { exportFrameRate } from "@/features/enhancement/local-render";
 import { canUpscaleLocally, supportsGameplayUpscaling, UPLOAD_LIMITS } from "@/lib/config/limits";
@@ -18,6 +19,9 @@ const OUTPUTS = [
 
 /** Cloud gameplay input rules (local GPU rendering is checked by the render worker's route()). */
 export function gameplayInputIssue(input: VideoMetadata, profiles?: readonly { width: number; height: number }[]): string | null {
+  if (input.duration > UPLOAD_LIMITS.maxDurationSeconds + 0.05) {
+    return `Cloud rendering takes clips up to ${UPLOAD_LIMITS.maxDurationSeconds} seconds. Trimming in Studio works with Use my GPU.`;
+  }
   if (input.container && !UPLOAD_LIMITS.cloudContainers.includes(input.container)) {
     return `Cloud rendering doesn't accept ${input.container} files.`;
   }
@@ -40,6 +44,9 @@ export function GameplaySettings({
   onChange,
   disabled,
   local = false,
+  picture,
+  processed,
+  crop,
 }: {
   input: VideoMetadata | null;
   settings: EnhancementSettings;
@@ -47,10 +54,18 @@ export function GameplaySettings({
   disabled: boolean;
   /** Rendering on this device: any clip can upscale, keeping its shape. */
   local?: boolean;
+  /** Displayed size of the picture that renders (after any crop); defaults to the clip's. */
+  picture?: { width: number; height: number };
+  /** Size the GPU works at when the picture is larger than 1080p. */
+  processed?: { width: number; height: number } | null;
+  /** Offer to crop detected black bars (local only). */
+  crop?: { enabled: boolean; onChange: (enabled: boolean) => void; full: { width: number; height: number } } | null;
 }) {
   const resolutionLabel = useId();
-  const width = input?.width ?? 1280;
-  const height = input?.height ?? 720;
+  const cropId = useId();
+  const cropHint = useId();
+  const width = picture?.width ?? input?.width ?? 1280;
+  const height = picture?.height ?? input?.height ?? 720;
   const output = computeOutputDimensions(width, height, settings.scale, settings.targetHeight);
   const canUpscale = (target: number) =>
     local ? canUpscaleLocally(width, height, target) : supportsGameplayUpscaling(width, height);
@@ -108,12 +123,51 @@ export function GameplaySettings({
           })}
         </RadioGroup>
       </div>
+      {crop && (
+        <div className="flex items-start justify-between gap-4 rounded-lg border border-border bg-background px-3.5 py-3">
+          <label htmlFor={cropId} className="min-w-0 cursor-pointer">
+            <span className="flex items-center gap-2 text-sm font-medium">
+              <Crop aria-hidden className="size-3.5 text-primary" />
+              Crop black bars
+            </span>
+            <span id={cropHint} className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
+              Black bars were found around the picture. Cropping keeps only the picture:{" "}
+              <span className="font-mono tabular-nums">
+                {formatResolution(crop.full.width, crop.full.height)} → {formatResolution(width, height)}
+              </span>
+              .
+            </span>
+          </label>
+          <Switch
+            id={cropId}
+            aria-describedby={cropHint}
+            checked={crop.enabled}
+            onCheckedChange={crop.onChange}
+            disabled={disabled}
+            className="mt-0.5 shrink-0"
+          />
+        </div>
+      )}
       <div className="space-y-3 border-t border-border pt-4">
         <div data-testid="output-dimensions" className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs tabular-nums">
           <span className="text-muted-foreground">{formatResolution(width, height)}</span>
+          {processed && (
+            <>
+              <ArrowRight aria-hidden className="size-3.5 text-muted-foreground" />
+              <span className="text-muted-foreground" data-testid="processed-size">
+                processed at {formatResolution(processed.width, processed.height)}
+              </span>
+            </>
+          )}
           <ArrowRight aria-hidden className="size-3.5 text-muted-foreground" />
           <span>{formatResolution(output.width, output.height)}</span>
         </div>
+        {processed && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Larger than 1080p, so your GPU scales it down to {formatResolution(processed.width, processed.height)} for
+            frame interpolation, then resizes it to the export size. The shape is kept.
+          </p>
+        )}
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <AudioLines aria-hidden className="size-3.5" />
           H.264 MP4 · Source audio retained

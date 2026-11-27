@@ -19,7 +19,8 @@ import { useVideoFile } from "@/features/upload/use-video-file";
 import { asDemoClient, getEnhancementApi, IS_DEMO_MODE, toApiError } from "@/lib/api";
 import { CLOUD_RENDERING_ENABLED, CLOUD_RENDERING_OFF_NOTE } from "@/lib/config/site";
 import { cn } from "@/lib/utils";
-import type { APIError, EnhancementSettings, StudioMode } from "@/types/enhancement";
+import type { APIError, EnhancementSettings, StudioMode, TrimRange } from "@/types/enhancement";
+import { fit, trimWindow } from "../../../public/browser-gpu/source.mjs";
 import { GameplayCaptureGuide, GameplayHero } from "./gameplay-hero";
 import { VideoComparison } from "@/components/video/video-comparison";
 import { LocalRender, useLocalProbe } from "./local-render";
@@ -70,6 +71,9 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const [localPhase, setLocalPhase] = useState<"PROCESSING" | "COMPLETE" | "ERROR" | null>(null);
   const [localResult, setLocalResult] = useState("");
   const [selection, setSelection] = useState(0);
+  // Local rendering only: the part of the clip to render and whether to crop black bars.
+  const [trimRequest, setTrimRequest] = useState<TrimRange | null>(null);
+  const [cropBars, setCropBars] = useState(false);
   // Platform qualification is client-only, so it starts unknown and Studio
   // shows the cloud path until the device is known to be qualified.
   const [platform, setPlatform] = useState<LocalPlatform | null>(null);
@@ -132,8 +136,16 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const [walletError, setWalletError] = useState("");
   const runButton = useRef<HTMLButtonElement>(null);
   const busy = phase === "PROCESSING" || phase === "UPLOADING" || submitting;
-  const width = metadata?.width ?? 1280;
-  const height = metadata?.height ?? 720;
+  // Local renders can trim the clip, crop black bars (off by default) and scale pictures
+  // larger than 1080p down on the GPU; outputs follow the picture that renders.
+  const trim = metadata ? (trimWindow(metadata.duration, trimRequest) as TrimRange) : null;
+  const bars = local ? metadata?.bars ?? null : null;
+  const crop = bars && cropBars ? bars : null;
+  const turned = metadata?.rotation === 90 || metadata?.rotation === 270;
+  const width = crop ? (turned ? crop.height : crop.width) : metadata?.width ?? 1280;
+  const height = crop ? (turned ? crop.width : crop.height) : metadata?.height ?? 720;
+  const fitted = local && metadata ? fit(width, height) : null;
+  const processed = fitted?.downscaled ? { width: fitted.width, height: fitted.height } : null;
   const targetHeight = chosenSettings.targetHeight ?? (chosenSettings.scale === 2 ? 1440 : undefined);
   const settings: EnhancementSettings = gameplay ? {
     ...chosenSettings,
@@ -236,6 +248,8 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
 
   const handleSelect = (next: File) => {
     setSubmitError(null);
+    setTrimRequest(null);
+    setCropBars(false);
     setLocalPhase(null);
     setLocalResult("");
     setSelection(n=>n+1);
@@ -244,6 +258,8 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
 
   const handleRemove = () => {
     setSubmitError(null);
+    setTrimRequest(null);
+    setCropBars(false);
     setRun(null);
     setLocalPhase(null);
     setLocalResult("");
@@ -404,6 +420,8 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
             onSelect={handleSelect}
             onRemove={handleRemove}
             gameplay={gameplay}
+            trim={local && trim && metadata?.local?.path === "local" ? { value: trim, onChange: setTrimRequest } : undefined}
+            trimming={localEnabled}
           />
           {gameplay && metadata && <div className="mt-4"><VideoInfoPanel metadata={metadata} /></div>}
         </div>
@@ -430,12 +448,22 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
                 }}
                 disabled={busy}
                 local={local}
+                picture={{ width, height }}
+                processed={processed}
+                crop={bars && metadata ? {
+                  enabled: cropBars,
+                  onChange: (enabled) => {
+                    setSubmitError(null);
+                    setCropBars(enabled);
+                  },
+                  full: { width: metadata.width, height: metadata.height },
+                } : null}
               />
             )}
             {local ? <LocalRender key={selection} file={file} onResult={setLocalResult}
-              height={localTarget} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
+              height={localTarget} trim={trim} crop={crop} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
               issue={!probe ? "Checking device support…" : probe.error ?? (metadata?.local && metadata.local.path !== "local"
-                ? `${metadata.local.reasons.join(" ")}${metadata.local.path === "cloud" ? " Render it in the cloud." : ""}`
+                ? `${metadata.local.reasons.join(" ")}${metadata.local.path === "cloud" ? cloudEnabled ? " Render it in the cloud." : " Cloud rendering isn't available yet, so this clip can't render here." : ""}`
                 : null)} /> : <>
             {needsHolder && (
               <p role="status" className="my-3 rounded-lg bg-accent px-3 py-2.5 text-sm text-accent-foreground">

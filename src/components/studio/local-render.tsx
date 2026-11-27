@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { FrameLoader } from "@/components/ui/frame-loader";
 import { FIRST_RUN_DOWNLOAD_MB, formatEta, LOCAL_STAGES } from "@/features/enhancement/local-render";
 import { cn } from "@/lib/utils";
+import type { CropRect, TrimRange } from "@/types/enhancement";
 
 type Event = {
   id: string;
@@ -92,6 +93,8 @@ export function LocalRender({
   file,
   onResult,
   height,
+  trim = null,
+  crop = null,
   disabled,
   issue,
   onPhase,
@@ -100,6 +103,10 @@ export function LocalRender({
   file: File | null;
   onResult: (url: string) => void;
   height: number;
+  /** Part of the clip to render, in seconds from its first frame. */
+  trim?: TrimRange | null;
+  /** Picture rectangle in coded pixels (Crop black bars), or null for the whole frame. */
+  crop?: CropRect | null;
   disabled: boolean;
   issue: string | null;
   onPhase: (value: "PROCESSING" | "COMPLETE" | "ERROR" | null) => void;
@@ -190,7 +197,7 @@ export function LocalRender({
     void navigator.locks
       .request(scope + "-" + id, async () => {
         if (active.current?.id === id)
-          w.postMessage({ command: "start", id, file, height, effort });
+          w.postMessage({ command: "start", id, file, height, effort, trim, crop });
         await lifetime;
       })
       .catch((e) => fail(String(e)));

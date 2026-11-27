@@ -71,6 +71,11 @@ describe("validateMetadata", () => {
     expect(codes(validateMetadata(metadata({ duration: 30.5 })))).toEqual(["DURATION_TOO_LONG"]);
   });
 
+  it("lets a long clip through when it renders locally, where Studio trims it", () => {
+    expect(validateMetadata(metadata({ duration: 95 }), { localCapable: true })).toEqual([]);
+    expect(validateMetadata(metadata({ duration: 26, width: 2904, height: 1694 }), { localCapable: true })).toEqual([]);
+  });
+
   it("rejects resolutions above 1280 × 720", () => {
     expect(codes(validateMetadata(metadata({ width: 1920, height: 1080 })))).toEqual(["RESOLUTION_TOO_LARGE"]);
     expect(codes(validateMetadata(metadata({ width: 1280, height: 800 })))).toEqual(["RESOLUTION_TOO_LARGE"]);

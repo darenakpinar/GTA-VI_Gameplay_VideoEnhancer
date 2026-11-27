@@ -263,6 +263,37 @@
     background: var(--primary);
     box-shadow: 0 1px 3px rgb(15 23 42 / 0.3);
   }
+  /* Two stacked ranges sharing one track (the trim handles): only the thumbs take input. */
+  .trim-range {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    pointer-events: none;
+  }
+  .trim-range::-webkit-slider-runnable-track {
+    background: transparent;
+  }
+  .trim-range::-moz-range-track {
+    background: transparent;
+  }
+  .trim-range::-moz-range-progress {
+    background: transparent;
+  }
+  .trim-range::-webkit-slider-thumb {
+    pointer-events: auto;
+    cursor: ew-resize;
+    width: 12px;
+    height: 20px;
+    margin-top: -8px;
+    border-radius: 4px;
+  }
+  .trim-range::-moz-range-thumb {
+    pointer-events: auto;
+    cursor: ew-resize;
+    width: 8px;
+    height: 16px;
+    border-radius: 4px;
+  }
 }
 
 .landing-orbit {

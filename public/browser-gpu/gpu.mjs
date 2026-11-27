@@ -188,8 +188,8 @@ export async function createRenderer(bytes, geo, adapter, space) {
   const lo = full ? 0 : 16,
     yr = full ? 255 : 219,
     cr = full ? 255 : 224;
-  // Planes and model tensors use the canvas; the source sits in its top-left corner
-  // (transposed when portrait) with edges repeated into the padding.
+  // Planes and model tensors use the canvas; the picture sits in its top-left corner
+  // (transposed when portrait) with edges repeated into the padding (see unpack below).
   const { srcW, srcH, transpose, workW, workH, outW, outH } = geo;
   const width = geo.canvasW,
     height = geo.canvasH;
@@ -302,52 +302,116 @@ export async function createRenderer(bytes, geo, adapter, space) {
       switch k { case 3:{return p0+d;} case 2:{return p1+0.5*d;} case 0:{return q0-d;} default:{return q1-0.5*d;} }
     }
     ${perPlane((base, w, h) => `edge(${base},${w},${h},x,y)`)}`;
-  const [unpackNV12, unpackI420, unpackRGBA, toRgb, toYuv, shrink, match, decide, emit,
-    deblockH, deblockV, denoise, finish] =
-    await Promise.all([
-      // Decoded bytes → float planes on the canvas. Each canvas pixel reads the source
-      // pixel at the same place (swapped when transposed), clamped into the source so the
-      // padding repeats its edges. NV12 interleaves U and V after the luma plane.
-      ...["NV12", "I420", "RGBA"].map((kind) =>
-        compute(`
+  // Decoded bytes → float planes on the canvas. The picture (the crop rectangle, or the
+  // whole frame) sits in the canvas's top-left corner, transposed when portrait, with its
+  // edges repeated into the padding. When it fits, each canvas pixel reads the source pixel
+  // at the same place; a larger picture is scaled down with Catmull-Rom widened by the
+  // reduction factor (so it averages instead of aliasing), reading only inside the crop.
+  // NV12 interleaves U and V after the luma plane.
+  const { cropX, cropY, cropW, cropH, procW, procH } = geo;
+  const resample = procW !== cropW || procH !== cropH;
+  const num = (v) => (Number.isInteger(v) ? `${v}.0` : String(v));
+  const filtered = (name, type, read, { ox, oy, sx, sy, lo, hi }) => {
+    const kx = Math.max(1, sx),
+      ky = Math.max(1, sy);
+    const rx = Math.ceil(2 * kx),
+      ry = Math.ceil(2 * ky);
+    return `fn ${name}(u:f32,v:f32)->${type} {
+      let c=vec2f(${num(ox)}+(u+0.5)*${num(sx)}-0.5,${num(oy)}+(v+0.5)*${num(sy)}-0.5);
+      let b=vec2i(floor(c));
+      var s=${type}(0); var total=0.0;
+      for(var j=${1 - ry};j<=${ry};j++){
+        let y=b.y+j; let wy=cubic((f32(y)-c.y)/${num(ky)}); let row=u32(clamp(y,${lo[1]},${hi[1]}));
+        for(var i=${1 - rx};i<=${rx};i++){
+          let x=b.x+i; let w=wy*cubic((f32(x)-c.x)/${num(kx)});
+          s+=${read}(u32(clamp(x,${lo[0]},${hi[0]})),row)*w; total+=w;
+        }
+      }
+      return s/total;
+    }`;
+  };
+  const unpack = (kind) => {
+    const rgba = kind === "RGBA";
+    const sx = cropW / procW,
+      sy = cropH / procH;
+    const luma = { ox: cropX, oy: cropY, sx, sy, lo: [cropX, cropY], hi: [cropX + cropW - 1, cropY + cropH - 1] };
+    const chromaArea = {
+      ox: cropX / 2, oy: cropY / 2, sx, sy,
+      lo: [cropX / 2, cropY / 2], hi: [(cropX + cropW) / 2 - 1, (cropY + cropH) / 2 - 1],
+    };
+    const matrix = `vec3f(${kr},${1 - kr - kb},${kb})`;
+    return `
     @group(0) @binding(0) var<storage,read> bytes:array<u32>;
     @group(0) @binding(1) var<storage,read_write> yuv:array<f32>;
+    ${CUBIC}
     fn byte(i:u32)->f32 {return f32((bytes[i>>2u]>>((i&3u)*8u))&255u);}
     fn src(x:u32,y:u32,w:u32,h:u32)->vec2u {
       ${transpose ? "return vec2u(min(y,w-1u),min(x,h-1u));" : "return vec2u(min(x,w-1u),min(y,h-1u));"}
     }
+    fn lumaAt(x:u32,y:u32)->f32 {return byte(y*${srcW}u+x);}
+    fn rgbAt(x:u32,y:u32)->vec3f {let i=4u*(y*${srcW}u+x); return vec3f(byte(i),byte(i+1u),byte(i+2u))/255.0;}
+    fn chromaAt(x:u32,y:u32)->vec2f {
+      let k=y*${srcW / 2}u+x;
+      ${
+        kind === "NV12"
+          ? `return vec2f(byte(${srcCount}u+2u*k),byte(${srcCount}u+2u*k+1u));`
+          : `return vec2f(byte(${srcCount}u+k),byte(${srcCount + srcChroma}u+k));`
+      }
+    }
+    // Canvas position → source pixel inside the picture.
     fn rgb(x:u32,y:u32)->vec3f {
-      let s=src(x,y,${srcW}u,${srcH}u); let i=4u*(s.y*${srcW}u+s.x);
-      return vec3f(byte(i),byte(i+1u),byte(i+2u))/255.0;
+      let s=src(x,y,${cropW}u,${cropH}u)+vec2u(${cropX}u,${cropY}u); return rgbAt(s.x,s.y);
+    }
+    ${
+      resample
+        ? [
+            filtered("lumaScaled", "f32", "lumaAt", luma),
+            filtered("chromaScaled", "vec2f", "chromaAt", chromaArea),
+            filtered("rgbScaled", "vec3f", "rgbAt", luma),
+            // RGB averaged over each output chroma sample's 2×2 luma footprint.
+            filtered("rgbChroma", "vec3f", "rgbAt", { ...luma, sx: 2 * sx, sy: 2 * sy }),
+          ].join("\n")
+        : ""
     }
     @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) p:vec3u) {
       if(p.x>=${width}u || p.y>=${height}u){return;}
       ${
-        kind === "RGBA"
-          ? `let q=rgb(p.x,p.y);
-      yuv[p.y*${width}u+p.x]=dot(q,vec3f(${kr},${1 - kr - kb},${kb}))*${yr}.0+${lo}.0;`
-          : `let s=src(p.x,p.y,${srcW}u,${srcH}u);
-      yuv[p.y*${width}u+p.x]=byte(s.y*${srcW}u+s.x);`
+        resample
+          ? `let q=vec2f(src(p.x,p.y,${procW}u,${procH}u));
+      yuv[p.y*${width}u+p.x]=${rgba ? `dot(rgbScaled(q.x,q.y),${matrix})*${yr}.0+${lo}.0` : "lumaScaled(q.x,q.y)"};`
+          : rgba
+            ? `let q=rgb(p.x,p.y);
+      yuv[p.y*${width}u+p.x]=dot(q,${matrix})*${yr}.0+${lo}.0;`
+            : `let s=src(p.x,p.y,${cropW}u,${cropH}u)+vec2u(${cropX}u,${cropY}u);
+      yuv[p.y*${width}u+p.x]=lumaAt(s.x,s.y);`
       }
       if(p.x>=${cw}u || p.y>=${ch}u){return;}
       let c=p.y*${cw}u+p.x;
       ${
-        kind === "RGBA"
-          ? `var u=0.0; var v=0.0;
+        resample
+          ? `let t=vec2f(src(p.x,p.y,${Math.ceil(procW / 2)}u,${Math.ceil(procH / 2)}u));
+      ${
+        rgba
+          ? `let q2=rgbChroma(t.x,t.y); let l=dot(q2,${matrix});
+      yuv[${count}u+c]=(q2.z-l)/${2 * (1 - kb)}*${cr}.0+128.0; yuv[${count + chroma}u+c]=(q2.x-l)/${2 * (1 - kr)}*${cr}.0+128.0;`
+          : `let uv=chromaScaled(t.x,t.y); yuv[${count}u+c]=uv.x; yuv[${count + chroma}u+c]=uv.y;`
+      }`
+          : rgba
+            ? `var u=0.0; var v=0.0;
       for(var dy=0u;dy<2u;dy++){for(var dx=0u;dx<2u;dx++){
-        let q=rgb(2u*p.x+dx,2u*p.y+dy); let l=dot(q,vec3f(${kr},${1 - kr - kb},${kb}));
+        let q=rgb(2u*p.x+dx,2u*p.y+dy); let l=dot(q,${matrix});
         u+=(q.z-l)/${2 * (1 - kb)}; v+=(q.x-l)/${2 * (1 - kr)};
       }}
       yuv[${count}u+c]=u*0.25*${cr}.0+128.0; yuv[${count + chroma}u+c]=v*0.25*${cr}.0+128.0;`
-          : `let t=src(p.x,p.y,${srcW / 2}u,${srcH / 2}u); let k=t.y*${srcW / 2}u+t.x;
-      ${
-        kind === "NV12"
-          ? `yuv[${count}u+c]=byte(${srcCount}u+2u*k); yuv[${count + chroma}u+c]=byte(${srcCount}u+2u*k+1u);`
-          : `yuv[${count}u+c]=byte(${srcCount}u+k); yuv[${count + chroma}u+c]=byte(${srcCount + srcChroma}u+k);`
-      }`
+            : `let t=src(p.x,p.y,${cropW / 2}u,${cropH / 2}u)+vec2u(${cropX / 2}u,${cropY / 2}u);
+      let uv=chromaAt(t.x,t.y); yuv[${count}u+c]=uv.x; yuv[${count + chroma}u+c]=uv.y;`
       }
-    }`),
-      ),
+    }`;
+  };
+  const [unpackNV12, unpackI420, unpackRGBA, toRgb, toYuv, shrink, match, decide, emit,
+    deblockH, deblockV, denoise, finish] =
+    await Promise.all([
+      ...["NV12", "I420", "RGBA"].map((kind) => compute(unpack(kind))),
       // Planes → RGB in [0,1] for the model, with bilinear chroma upsampling.
       compute(`
     @group(0) @binding(0) var<storage,read> yuv:array<f32>;
@@ -453,9 +517,9 @@ export async function createRenderer(bytes, geo, adapter, space) {
     fn UVc(x:i32,y:i32)->vec2f {return ${transpose ? "vec2f(U(y,x),V(y,x))" : "vec2f(U(x,y),V(x,y))"};}
     fn resizeY(x:u32,y:u32)->f32 {
       ${
-        outH === srcH
+        outH === procH && outW === procW
           ? "return Yc(i32(x),i32(y));"
-          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${srcH}.0/${outH}.0-0.5;
+          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${procH}.0/${outH}.0-0.5;
       let base=floor(uv); let f=uv-base; var s=0.0;
       for(var j=-1;j<=2;j++){for(var i=-1;i<=2;i++){
         s+=Yc(i32(base.x)+i,i32(base.y)+j)*cubic(f.x-f32(i))*cubic(f.y-f32(j));
@@ -464,9 +528,9 @@ export async function createRenderer(bytes, geo, adapter, space) {
     }
     fn resizeUV(x:u32,y:u32)->vec2f {
       ${
-        outH === srcH
+        outH === procH && outW === procW
           ? "return UVc(i32(x),i32(y));"
-          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${srcH}.0/${outH}.0-0.5;
+          : `let uv=(vec2f(f32(x),f32(y))+0.5)*${procH}.0/${outH}.0-0.5;
       let base=floor(uv); let f=uv-base; var s=vec2f(0);
       for(var j=-1;j<=2;j++){for(var i=-1;i<=2;i++){
         let w=cubic(f.x-f32(i))*cubic(f.y-f32(j)); let px=i32(base.x)+i; let py=i32(base.y)+j;
@@ -681,7 +745,8 @@ export async function createRenderer(bytes, geo, adapter, space) {
       new Float32Array([...FILTER_KEYS.map((k) => values[k]), 0]),
     );
     filters = strengths;
-    deblocking = values.alpha > 0;
+    // A scaled-down picture no longer lines up with the codec's block grid.
+    deblocking = values.alpha > 0 && !resample;
   }
   configure(NO_FILTERS);
   return {

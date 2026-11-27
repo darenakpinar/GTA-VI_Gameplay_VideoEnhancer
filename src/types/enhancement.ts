@@ -33,6 +33,24 @@ export interface VideoMetadata {
   audioCodecs?: string[];
   /** Whether this browser can render the clip locally, and why not. */
   local?: { path: "local" | "cloud" | "none"; reasons: string[] };
+  /** Frame size as stored, before rotation (crop rectangles use these pixels). */
+  coded?: { width: number; height: number };
+  /** The picture inside uniform black bars, in coded pixels; null when there are none. */
+  bars?: CropRect | null;
+}
+
+/** A rectangle of the coded frame, in whole even pixels. */
+export interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Part of a clip, in seconds from its first frame. */
+export interface TrimRange {
+  start: number;
+  end: number;
 }
 
 export type EnhancementPresetId = "balanced" | "detail" | "denoise";
