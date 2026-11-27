@@ -50,7 +50,7 @@ from .base import (
 )
 from .ffmpeg_engine import COPYABLE_AUDIO, X264_CRF, X264_PRESET
 from .ffmpeg_runner import progress_args, run_ffmpeg, stderr_tail, stop_process
-from .probe import SAFE_INPUT_ARGS
+from .probe import safe_input_args
 from .verify import verify_output
 
 NOT_CONNECTED = (
@@ -182,7 +182,7 @@ class AIEnhancementEngine(EnhancementEngine):
 
         decode = [
             ctx.ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error",
-            *SAFE_INPUT_ARGS, "-i", str(ctx.input_path),
+            *safe_input_args(ctx.input_kind), "-i", str(ctx.input_path),
             "-map", "0:v:0",
             # Constant frame rate, so frame N is at N / rate once timestamps are dropped.
             "-vf", f"fps={rate},scale={width}:{height}:flags=bicubic",
@@ -264,7 +264,7 @@ class AIEnhancementEngine(EnhancementEngine):
         command = [
             ctx.ffmpeg_path, "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
             "-protocol_whitelist", "file", "-f", "matroska", "-i", str(intermediate),
-            *SAFE_INPUT_ARGS, "-i", str(ctx.input_path),
+            *safe_input_args(ctx.input_kind), "-i", str(ctx.input_path),
             "-map", "0:v:0", "-map", "1:a:0?",
             "-vf", f"scale={ctx.output_width}:{ctx.output_height}:flags=lanczos,setsar=1,format=yuv420p",
             "-c:v", "libx264", "-preset", X264_PRESET, "-crf", X264_CRF,

@@ -33,7 +33,16 @@ from app.core.security import output_display_name
 from app.db.base import utcnow
 from app.db.models import AssetKind, EnhancementJob, JobStatus, MediaAsset
 from app.db.session import session_scope
-from app.processing.base import EngineContext, EnhancementEngine, JobCancelled, ProcessingError, QualifiedInput
+from app.processing import conform
+from app.processing.base import (
+    EngineContext,
+    EngineOutput,
+    EnhancementEngine,
+    JobCancelled,
+    ProcessingError,
+    QualifiedInput,
+)
+from app.processing.ffmpeg_engine import FFmpegStandardEngine
 from app.processing.gameplay_engine import GAMEPLAY_ID, GameplayEngine
 from app.processing.probe import ProbeError, probe_video
 from app.processing.registry import UnknownEngine, create_engine
@@ -41,7 +50,7 @@ from app.services import jobs
 from app.services.queue import QueueUnavailable, enqueue_job
 from app.services.quota import fits_storage_quota
 from app.services.sessions import lock_owner
-from app.services.storage import ObjectNotFound, StorageError, new_storage_key
+from app.services.storage import ObjectNotFound, StorageError, key_demuxer, key_extension, new_storage_key
 from app.services.validation import ValidationFailure, validate_media
 
 from .runtime import Runtime
@@ -57,6 +66,8 @@ class _Snapshot:
     engine: str
     preset: str
     upscale_factor: int
+    #: The export height the owner asked for (0: a multiplier). Not normalised like ``source_profile``.
+    target_height: int
     attempt_count: int
     max_attempts: int
     input_key: str
@@ -75,6 +86,12 @@ class _Heartbeat(threading.Thread):
     heartbeating through steps that report nothing (output verification,
     uploading the result).
     """
+
+    def watch(self, engine: EnhancementEngine) -> None:
+        """Send cancellation to ``engine`` from now on (the job switched engines)."""
+        self._engine = engine
+        if self.cancel_requested or self.lost:
+            engine.cancel()
 
     def __init__(self, runtime: Runtime, job_id: uuid.UUID, token: uuid.UUID, engine: EnhancementEngine) -> None:
         super().__init__(name="job-heartbeat", daemon=True)
@@ -137,7 +154,10 @@ class JobRunner:
             candidate = session.get(EnhancementJob, job_id)
             if candidate is None or candidate.job_status is not JobStatus.QUEUED:
                 return "skipped"
-            source = QualifiedInput(candidate.input_asset.width, candidate.input_asset.height, candidate.upscale_factor, candidate.target_height)
+            source = conform.source_profile(
+                candidate.input_asset.width, candidate.input_asset.height,
+                engine=candidate.engine, factor=candidate.upscale_factor, target=candidate.target_height,
+            )  # fmt: skip
             if candidate.engine == GAMEPLAY_ID:
                 gameplay = GameplayEngine(settings.gameplay_worker_path)
         if gameplay is not None and not gameplay.select_ready_profile(source):
@@ -157,6 +177,7 @@ class JobRunner:
                 engine=job.engine,
                 preset=job.preset,
                 upscale_factor=job.upscale_factor,
+                target_height=job.target_height,
                 attempt_count=job.attempt_count,
                 max_attempts=job.max_attempts,
                 input_key=job.input_asset.storage_key,
@@ -209,7 +230,9 @@ class JobRunner:
                     self._advance(job_id, token, status)
 
             # --- VALIDATING: fetch the input and re-check it on this machine.
-            input_path = work_dir / "input.mp4"
+            # The stored key's extension records the container sniffed at upload.
+            kind = key_demuxer(snapshot.input_key)
+            input_path = work_dir / f"input.{key_extension(snapshot.input_key)}"
             try:
                 rt.storage.fetch_to(snapshot.input_key, input_path)
                 logger.info("input staged", extra=trace)
@@ -217,12 +240,13 @@ class JobRunner:
                 raise ProcessingError("INPUT_UNAVAILABLE", "The uploaded video is no longer available.") from exc
             try:
                 info = probe_video(
-                    input_path, ffprobe_path=settings.ffprobe_path, timeout_seconds=settings.ffprobe_timeout_seconds
-                )
+                    input_path, kind=kind, ffprobe_path=settings.ffprobe_path,
+                    timeout_seconds=settings.ffprobe_timeout_seconds, scan_timing=True,
+                )  # fmt: skip
             except ProbeError as exc:
                 raise ProcessingError("INPUT_INVALID", "The uploaded video could not be read.") from exc
             try:
-                validate_media(info, settings, gameplay=snapshot.engine == GAMEPLAY_ID)
+                validate_media(info, settings, kind=kind, engine=snapshot.engine)
             except ValidationFailure as exc:
                 raise ProcessingError(exc.code, exc.message) from exc
 
@@ -231,9 +255,10 @@ class JobRunner:
                 output_path=work_dir / "output.mp4",
                 work_dir=work_dir,
                 input_info=info,
+                input_kind=kind,
                 preset=snapshot.preset,
                 upscale_factor=snapshot.upscale_factor,
-                target_height=snapshot.source_profile.target_height,
+                target_height=snapshot.target_height,
                 ffmpeg_path=settings.ffmpeg_path,
                 ffprobe_path=settings.ffprobe_path,
                 ffmpeg_threads=settings.ffmpeg_threads,
@@ -244,6 +269,19 @@ class JobRunner:
                 should_cancel=should_cancel,
                 input_sha256=snapshot.input_sha256,
             )
+
+            # Anything not already in the engine's standard shape is converted once, here.
+            plan = conform.plan_conform(
+                info, kind=kind, engine=snapshot.engine,
+                factor=snapshot.upscale_factor, target=snapshot.target_height,
+            )  # fmt: skip
+            if plan.needed:
+                logger.info("conforming input", extra={**trace, "reasons": ",".join(plan.reasons)})
+                mezzanine = work_dir / "conformed.mp4"
+                conformed = conform.run_conform(engine, ctx, plan, mezzanine)
+                ctx.input_path, ctx.input_info, ctx.input_kind = mezzanine, conformed, "mov"
+                ctx.input_sha256 = None  # The engine hashes the file it actually reads.
+                ctx.output_path = work_dir / "engine-output.mp4"
             engine.validate_input(ctx)
             ctx.check()
 
@@ -251,12 +289,36 @@ class JobRunner:
             enter_stage(JobStatus.PROCESSING)
             engine.prepare(ctx)
             process_started = time.monotonic()
-            engine.process(ctx)
+            route = None
+            try:
+                engine.process(ctx)
+            except ProcessingError as exc:
+                if not (isinstance(engine, GameplayEngine) and exc.code == "GENUINE_60"):
+                    raise
+                # True 60 FPS has no frames to fill: clean it up and scale it at its own rate instead.
+                # TODO(cloud-auto-filters, task_80b152af): use that session's per-video filter
+                # strengths here once it lands; until then the fixed "balanced" recipe is used.
+                logger.info("genuine 60 FPS source; filtering without interpolation", extra=trace)
+                engine = FFmpegStandardEngine(settings.ffmpeg_path)
+                heartbeat.watch(engine)
+                ctx.preset = "balanced"
+                route = "genuine-60-filtered"
+                engine.process(ctx)
             process_seconds = time.monotonic() - process_started
 
             # --- FINALIZING: verify, then publish.
             enter_stage(JobStatus.FINALIZING)
             output = engine.finalize(ctx)
+            if route:
+                output = EngineOutput(path=output.path, info=output.info, metrics={**output.metrics, "route": route})
+            if plan.needed:
+                delivered = conform.finalize(
+                    engine, ctx, plan, original=input_path, original_kind=kind, original_info=info,
+                    destination=work_dir / "output.mp4",
+                )  # fmt: skip
+                output = EngineOutput(
+                    path=work_dir / "output.mp4", info=delivered, metrics={**output.metrics, "conform": plan.describe()}
+                )
             ctx.check()  # Last point at which a cancel request is honoured.
 
             digest = _sha256(output.path)
@@ -274,7 +336,7 @@ class JobRunner:
                 kind=AssetKind.PROCESSED.value,
                 storage_backend=rt.storage.backend,
                 storage_key=key,
-                display_name=output_display_name(snapshot.input_name, snapshot.upscale_factor, snapshot.source_profile.target_height),
+                display_name=output_display_name(snapshot.input_name, snapshot.upscale_factor, snapshot.target_height),
                 content_type="video/mp4",
                 size_bytes=output.info.size_bytes,
                 sha256=digest,

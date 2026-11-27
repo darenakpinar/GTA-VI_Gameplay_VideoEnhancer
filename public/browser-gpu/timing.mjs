@@ -1,26 +1,3 @@
-// Presentation order matters for B-frame captures. Keep only bounded packet metadata.
-export function captureRate(times, tick) {
-  if (times.length < 2)
-    throw Error("Choose a capture containing at least two frames.");
-  const rates = [30, 30000 / 1001, 60, 60000 / 1001];
-  const errors = rates.map((rate) =>
-    Math.max(...times.map((t, i) => Math.abs(t - times[0] - i / rate))),
-  );
-  const index = errors.indexOf(Math.min(...errors));
-  const tolerance = Math.min(0.002, tick + 0.000002);
-  if (errors[index] > tolerance) {
-    const interval = (times.at(-1) - times[0]) / (times.length - 1);
-    if (interval > 0 && times.every((t,i)=>Math.abs(t-times[0]-i*interval)<=tolerance))
-      throw Error("Unsupported frame rate. Use a 30 FPS capture for local rendering.");
-    throw Error("Variable frame rate. Export a constant 30 FPS capture.");
-  }
-  if (index >= 2)
-    throw Error(
-      "This capture is already 60 FPS. Choose a 30 FPS source for local interpolation.",
-    );
-  return rates[index];
-}
-
 export function idleTime(activeMs, effort) {
   return activeMs * (100 / Math.max(25, Math.min(100, effort)) - 1);
 }

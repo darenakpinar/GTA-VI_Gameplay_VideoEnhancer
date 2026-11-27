@@ -22,7 +22,7 @@ from app.processing.probe import ProbeError, probe_video
 from app.schemas.api import UploadOut
 from app.services.quota import fits_storage_quota
 from app.services.sessions import lock_owner
-from app.services.storage import StorageError, new_storage_key
+from app.services.storage import StorageError, key_content_type, key_demuxer, new_storage_key
 from app.services.upload_stream import receive_upload
 from app.services.validation import ValidationFailure, validate_media
 
@@ -52,11 +52,12 @@ async def create_upload(
     factory: FactoryDep,
     mode: Literal["standard", "gameplay"] = "standard",
 ) -> UploadOut:
-    """Upload one MP4 as ``multipart/form-data`` (field ``file``).
+    """Upload one video as ``multipart/form-data`` (field ``file``).
 
-    The file is streamed to private storage, inspected with FFprobe and
-    rejected unless it is an H.264 MP4 within the size, duration and
-    resolution limits.
+    MP4, MOV, MKV, WebM and MPEG-TS are accepted, sniffed from the first bytes.
+    The file is streamed to private storage, inspected with FFprobe (with the
+    demuxer for that container forced) and rejected unless its codec, size,
+    duration and resolution are within the limits for ``mode``.
     """
     limit(request, "upload", str(owner_id), settings.upload_rate_limit)
     limit(request, "upload-ip", client_ip(request), settings.upload_rate_limit * 3)
@@ -66,24 +67,29 @@ async def create_upload(
 
     received = await receive_upload(request, settings.work_dir / "incoming", settings.max_upload_bytes)
     key: str | None = None
+    # The container kind travels with the object as its key's extension.
+    planned_key = new_storage_key(AssetKind.ORIGINAL.value, received.extension)
+    kind = key_demuxer(planned_key)
     try:
         try:
             info = await run_in_threadpool(
                 probe_video,
                 received.path,
+                kind=kind,
                 ffprobe_path=settings.ffprobe_path,
                 timeout_seconds=settings.ffprobe_timeout_seconds,
+                scan_timing=True,
             )
         except ProbeError as exc:
             raise ApiError(
-                422, "MALFORMED_VIDEO", "This file could not be read as an MP4 video. It may be damaged."
+                422, "MALFORMED_VIDEO", "This file could not be read as a video. It may be damaged."
             ) from exc
         try:
-            validate_media(info, settings, gameplay=mode == "gameplay")
+            validate_media(info, settings, kind=kind, engine=mode)
         except ValidationFailure as failure:
             raise ApiError(failure.status_code, failure.code, failure.message, details=failure.details) from failure
 
-        key = new_storage_key(AssetKind.ORIGINAL.value)
+        key = planned_key
         try:
             await run_in_threadpool(storage.put_file, key, received.path)
         except StorageError as exc:
@@ -98,12 +104,13 @@ async def create_upload(
             storage_backend=storage.backend,
             storage_key=key,
             display_name=sanitize_display_name(received.client_filename),
-            content_type="video/mp4",
+            content_type=key_content_type(key),
             size_bytes=received.size_bytes,
             sha256=received.sha256,
             duration_seconds=info.duration_seconds,
-            width=info.width,
-            height=info.height,
+            # Upright and square-pixel: the shape the viewer sees and every engine works from.
+            width=info.display_width,
+            height=info.display_height,
             frame_rate=info.frame_rate,
             video_codec=info.video_codec,
             audio_codec=info.audio.codec if info.audio else None,

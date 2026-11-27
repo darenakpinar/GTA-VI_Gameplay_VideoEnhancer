@@ -133,9 +133,13 @@ def test_catalogue_exposes_only_ingestible_qualified_sizes(env, client):
         engine = next(item for item in client.get("/api/v1/engines").json() if item["id"] == "gameplay")
         return [item["height"] for item in engine["qualifiedInputs"]]
 
+    # Gameplay has its own size limit (conform pads any shape onto these canvases);
+    # the Standard limit does not apply to it.
+    assert offered() == [720, 1080, 1440, 2160]
+    env.settings.gameplay_max_long_edge, env.settings.gameplay_max_short_edge = 1920, 1080
     assert offered() == [720, 1080]
     env.settings.max_long_edge, env.settings.max_short_edge = 3840, 2160
-    assert offered() == [720, 1080, 1440, 2160]
+    assert offered() == [720, 1080]
 
 
 def test_explicit_targets_route_independently_and_require_matching_qualification(env, client, clips):

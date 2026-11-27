@@ -61,9 +61,13 @@ class Settings(BaseSettings):
     # --- Upload limits (mirrored by src/lib/config/limits.ts) --------------
     max_upload_bytes: int = 300 * 1024 * 1024
     max_duration_seconds: float = 30.0
+    # Standard and AI engines. Either orientation.
     max_long_edge: int = 1280
     max_short_edge: int = 720
-    allowed_video_codecs: str = "h264"
+    # Gameplay conforms any source onto a qualified 720p-4K canvas (portrait is turned sideways).
+    gameplay_max_long_edge: int = 3840
+    gameplay_max_short_edge: int = 2160
+    allowed_video_codecs: str = "h264,hevc,vp9,av1"
 
     # Holder access stays closed until all four settings identify the intended deployment.
     holder_chain_id: int | None = Field(default=None, gt=0)

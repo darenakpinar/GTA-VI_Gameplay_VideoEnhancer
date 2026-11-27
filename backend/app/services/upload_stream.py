@@ -6,7 +6,9 @@ before any size check. This reader parses the stream itself:
 
 * at most ``max_bytes`` of file content is ever written; the upload is
   refused the moment it goes over;
-* the first bytes must look like an MP4, so other content is refused early;
+* the first bytes must look like MP4/MOV, Matroska/WebM or MPEG-TS, so other
+  content is refused early; the sniffed container fixes the demuxer used for
+  every later read of the file;
 * memory use is one network chunk, whatever the file size;
 * the destination name is generated here, never taken from the client.
 """
@@ -25,12 +27,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect, Request
 
 from app.core.errors import ApiError
-from app.services.validation import looks_like_mp4
+from app.services.validation import SNIFF_BYTES, SUPPORTED_FORMATS_MESSAGE, sniff_container
 
 FILE_FIELD = "file"
 #: Multipart framing and any small extra fields, on top of the file itself.
 OVERHEAD_ALLOWANCE = 64 * 1024
-_SNIFF_BYTES = 12
 
 
 @dataclass(frozen=True)
@@ -39,11 +40,17 @@ class ReceivedFile:
     client_filename: str | None
     size_bytes: int
     sha256: str
+    #: Stored extension from the sniffed bytes (``mp4``, ``mov``, ``mkv``, ``webm``, ``ts``).
+    extension: str
 
 
 class _Reject(Exception):
     def __init__(self, error: ApiError) -> None:
         self.error = error
+
+
+def unsupported_format() -> ApiError:
+    return ApiError(415, "UNSUPPORTED_FORMAT", SUPPORTED_FORMATS_MESSAGE)
 
 
 def too_large(max_bytes: int) -> ApiError:
@@ -65,6 +72,7 @@ class _Receiver:
         self.size = 0
         self.head = b""
         self.sniffed = False
+        self.extension: str | None = None
         self.filename: str | None = None
         self.file_seen = False
         self._in_file = False
@@ -109,16 +117,21 @@ class _Receiver:
         if self.size > self.max_bytes:
             raise _Reject(too_large(self.max_bytes))
         if not self.sniffed:
-            self.head += chunk[: _SNIFF_BYTES - len(self.head)]
-            if len(self.head) >= _SNIFF_BYTES:
-                self.sniffed = True
-                if not looks_like_mp4(self.head):
-                    raise _Reject(ApiError(415, "UNSUPPORTED_FORMAT", "Only MP4 videos are supported."))
+            self.head += chunk[: SNIFF_BYTES - len(self.head)]
+            if len(self.head) >= SNIFF_BYTES:
+                self.sniff()
         self.hasher.update(chunk)
         self.pending.append(chunk)
 
     def on_part_end(self) -> None:
         self._in_file = False
+
+    def sniff(self) -> None:
+        """Decide the container from the first bytes. Files shorter than SNIFF_BYTES are sniffed at the end."""
+        self.sniffed = True
+        self.extension = sniff_container(self.head)
+        if self.extension is None:
+            raise _Reject(unsupported_format())
 
     def callbacks(self) -> dict:
         return {
@@ -183,6 +196,8 @@ async def receive_upload(request: Request, incoming_dir: Path, max_bytes: int) -
                         chunks, receiver.pending = receiver.pending, []
                         await run_in_threadpool(_write_all, handle, chunks)
                 parser.finalize()
+                if receiver.file_seen and receiver.size and not receiver.sniffed:
+                    receiver.sniff()
             except _Reject as rejected:
                 await _drain(request, max_bytes * 2)
                 raise rejected.error from None
@@ -193,8 +208,8 @@ async def receive_upload(request: Request, incoming_dir: Path, max_bytes: int) -
             raise ApiError(400, "INVALID_UPLOAD", "No file was uploaded. Use a form field named “file”.")
         if receiver.size == 0:
             raise ApiError(400, "EMPTY_FILE", "This file contains no data.")
-        if not receiver.sniffed:
-            raise ApiError(415, "UNSUPPORTED_FORMAT", "Only MP4 videos are supported.")
+        if not receiver.sniffed or receiver.extension is None:
+            raise unsupported_format()
 
         completed = True
         return ReceivedFile(
@@ -202,6 +217,7 @@ async def receive_upload(request: Request, incoming_dir: Path, max_bytes: int) -
             client_filename=receiver.filename,
             size_bytes=receiver.size,
             sha256=receiver.hasher.hexdigest(),
+            extension=receiver.extension,
         )
     finally:
         if not completed:

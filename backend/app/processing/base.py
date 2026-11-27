@@ -151,6 +151,8 @@ class EngineContext:
     should_cancel: Callable[[], bool] = lambda: False
     input_sha256: str | None = None
     target_height: int = 0
+    #: FFmpeg demuxer for ``input_path`` (``mov``, ``matroska`` or ``mpegts``).
+    input_kind: str = "mov"
 
     @property
     def output_width(self) -> int:

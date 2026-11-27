@@ -33,7 +33,11 @@ export interface VideoFileState {
  * manages the preview object URL. The URL lives exactly as long as the effect
  * that created it, so it is revoked on replace, on removal and on unmount.
  */
-export function useVideoFile(qualifiedSizes?: readonly { width: number; height: number }[], gameplay = false): VideoFileState {
+export function useVideoFile(
+  qualifiedSizes?: readonly { width: number; height: number }[],
+  gameplay = false,
+  localEnabled = false,
+): VideoFileState {
   const [selected, setSelected] = useState<Selected | null>(null);
   const [result, setResult] = useState<{ file: File; inspection: Inspection } | null>(null);
 
@@ -53,7 +57,8 @@ export function useVideoFile(qualifiedSizes?: readonly { width: number; height: 
     inspectVideo(file, url, controller.signal)
       .then((metadata) => {
         if (controller.signal.aborted) return;
-        setResult({ file, inspection: { status: "ready", url, metadata, issues: validateMetadata(metadata, { ...RULES, qualifiedSizes, gameplay }) } });
+        const localCapable = localEnabled && metadata.local?.path === "local";
+        setResult({ file, inspection: { status: "ready", url, metadata, issues: validateMetadata(metadata, { ...RULES, qualifiedSizes, gameplay, localCapable }) } });
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
@@ -65,7 +70,7 @@ export function useVideoFile(qualifiedSizes?: readonly { width: number; height: 
       controller.abort();
       URL.revokeObjectURL(url);
     };
-  }, [selected, qualifiedSizes, gameplay]);
+  }, [selected, qualifiedSizes, gameplay, localEnabled]);
 
   let inspection: Inspection | null = null;
   if (selected) {

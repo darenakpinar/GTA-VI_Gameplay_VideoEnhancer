@@ -22,9 +22,13 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from app.core.config import Settings
+from app.processing.probe import CONTAINERS
 
 CHUNK_SIZE = 256 * 1024
-_KEY_PATTERN = re.compile(r"^(originals|processed)/[0-9a-f]{2}/[0-9a-f]{32}\.mp4$")
+#: Originals keep their sniffed container; processed outputs are always MP4.
+_KEY_PATTERN = re.compile(
+    r"^(?:originals/[0-9a-f]{2}/[0-9a-f]{32}\.(?:mp4|mov|mkv|webm|ts)|processed/[0-9a-f]{2}/[0-9a-f]{32}\.mp4)$"
+)
 
 
 class StorageError(Exception):
@@ -35,11 +39,29 @@ class ObjectNotFound(StorageError):
     pass
 
 
-def new_storage_key(kind: str) -> str:
-    """``originals/ab/<32 hex>.mp4`` or ``processed/ab/<32 hex>.mp4``."""
+def new_storage_key(kind: str, extension: str = "mp4") -> str:
+    """``originals/ab/<32 hex>.<ext>`` or ``processed/ab/<32 hex>.mp4``.
+
+    The extension is the container sniffed at upload, never the client's file name.
+    """
     prefix = {"original": "originals", "processed": "processed"}[kind]
+    if extension not in CONTAINERS or (kind == "processed" and extension != "mp4"):
+        raise ValueError("unsupported container for this kind of asset")
     token = secrets.token_hex(16)
-    return f"{prefix}/{token[:2]}/{token}.mp4"
+    return f"{prefix}/{token[:2]}/{token}.{extension}"
+
+
+def key_extension(key: str) -> str:
+    return validate_key(key).rsplit(".", 1)[1]
+
+
+def key_demuxer(key: str) -> str:
+    """The FFmpeg demuxer recorded for a stored object (its container kind)."""
+    return CONTAINERS[key_extension(key)][0]
+
+
+def key_content_type(key: str) -> str:
+    return CONTAINERS[key_extension(key)][1]
 
 
 def validate_key(key: str) -> str:
@@ -163,7 +185,7 @@ class LocalStorage(Storage):
             base = self.root / prefix
             if not base.is_dir():
                 continue
-            for path in base.rglob("*.mp4"):
+            for path in base.rglob("*.*"):
                 key = path.relative_to(self.root).as_posix()
                 if _KEY_PATTERN.fullmatch(key):
                     yield key, path.stat().st_mtime
@@ -236,7 +258,7 @@ class S3Storage(Storage):
 
     def put_file(self, key: str, source: Path) -> None:
         try:
-            self.client.upload_file(str(source), self.bucket, self._name(key), ExtraArgs={"ContentType": "video/mp4"})
+            self.client.upload_file(str(source), self.bucket, self._name(key), ExtraArgs={"ContentType": key_content_type(key)})
         except self._errors as exc:
             raise StorageError("could not store object") from exc
 

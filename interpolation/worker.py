@@ -17,7 +17,17 @@ import uuid
 from fractions import Fraction
 from pathlib import Path
 
-SAFE_INPUT = ["-protocol_whitelist", "file", "-f", "mov"]
+DEMUXERS = ("mov", "matroska", "mpegts")
+
+
+def safe_input(kind="mov"):
+    """Local files only, with the demuxer the API recorded for the file. Never auto-detected."""
+    if kind not in DEMUXERS:
+        raise ValueError("UNSUPPORTED_CONTAINER")
+    return ["-protocol_whitelist", "file", "-f", kind]
+
+
+SAFE_INPUT = safe_input()
 COPY_AUDIO = {"aac", "alac", "mp3", "ac3", "eac3"}
 SIZES = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]
 
@@ -67,14 +77,14 @@ def execute(args, **kwargs):
     return out
 
 
-def streams(path):
+def streams(path, kind="mov"):
     return json.loads(
         execute(
             [
                 "ffprobe",
                 "-v",
                 "error",
-                *SAFE_INPUT,
+                *safe_input(kind),
                 "-show_streams",
                 "-of",
                 "json",
@@ -186,7 +196,7 @@ def cost(attempts):
     )
 
 
-def remux(source, rendered, destination, metadata, start):
+def remux(source, rendered, destination, metadata, start, kind="mov"):
     audio = [s for s in metadata if s["codec_type"] == "audio"]
     args = [
         "ffmpeg",
@@ -200,7 +210,7 @@ def remux(source, rendered, destination, metadata, start):
         *SAFE_INPUT,
         "-i",
         str(rendered),
-        *SAFE_INPUT,
+        *safe_input(kind),
         "-i",
         str(source),
         "-map",
@@ -335,6 +345,10 @@ def process(job, report, scratch, destination, qualification=False):
     qp = job["encoder_qp"]
     if type(qp) is not int or not 0 <= qp <= 51:
         raise ValueError("INVALID_ENCODER_QP")
+    # The API conforms every source to MP4 first: forge-inspect and forge-render open it with the mov demuxer.
+    kind = job.get("source_container", "mov")
+    if kind != "mov":
+        raise ValueError("UNSUPPORTED_CONTAINER")
     source = Path(job["source"]).resolve(strict=True)
     if destination.exists() or source == destination:
         raise ValueError("OUTPUT_EXISTS")
@@ -342,7 +356,7 @@ def process(job, report, scratch, destination, qualification=False):
     shutil.copyfile(source, staged)
     if digest(staged) != job["source_sha256"]:
         raise ValueError("SOURCE_DIGEST_MISMATCH")
-    metadata = streams(staged)
+    metadata = streams(staged, kind)
     videos = [s for s in metadata if s["codec_type"] == "video"]
     if len(videos) != 1 or any(
         d.get("rotation", 0) for d in videos[0].get("side_data_list", [])
@@ -431,7 +445,7 @@ def process(job, report, scratch, destination, qualification=False):
         )
         result = scratch / "delivered.mp4"
         start = Fraction(info["first_pts"] * info["tb_num"], info["tb_den"])
-        remux(staged, video, result, metadata, start)
+        remux(staged, video, result, metadata, start, kind)
         report["output"] = verify(
             metadata, result, info, upscale_factor=job.get("upscale_factor", 1), target_height=job.get("target_height", 0)
         )

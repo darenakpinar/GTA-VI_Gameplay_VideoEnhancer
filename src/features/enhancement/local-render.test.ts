@@ -48,6 +48,10 @@ describe("exportFrameRate", () => {
     [60000 / 1001, "59.94 FPS", "59.94fps"],
     [60, "60 FPS", "60fps"],
     [null, "60 FPS", "60fps"],
+    [25, "50 FPS", "50fps"],
+    [24, "48 FPS", "48fps"],
+    [24000 / 1001, "47.95 FPS", "47.95fps"],
+    [50, "50 FPS", "50fps"],
   ])("labels a %s FPS source", (fps, label, fileSuffix) => {
     expect(exportFrameRate(fps)).toEqual({ label, fileSuffix });
   });

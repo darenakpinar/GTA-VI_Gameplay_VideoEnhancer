@@ -63,10 +63,10 @@ export function GameplayCaptureGuide() {
       <div className="px-6 py-6 sm:px-8">
         <h2 className="text-xl font-semibold tracking-tight">Which captures work?</h2>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-          Use a 30 FPS capture or a 60 FPS recording where each frame appears twice.
+          Phone, console and capture-app files (MP4, MOV, MKV, WebM) at 24 to 60 FPS. Captures up to 30 FPS are doubled; repeated frames in 60 FPS recordings are rebuilt.
         </p>
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
-          Footage that already has 60 unique frames per second contains the target motion, so it does not need interpolation.
+          Footage that already has 60 unique frames per second contains the target motion, so it gets cleanup and upscaling without interpolation.
         </p>
       </div>
       <div className="gameplay-guide-visual relative hidden xl:block">

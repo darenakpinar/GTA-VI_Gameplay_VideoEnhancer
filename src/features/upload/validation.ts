@@ -34,7 +34,7 @@ export function validateFile(file: Pick<File, "name" | "type" | "size">): Valida
         code: "UNSUPPORTED_FORMAT",
         severity: "error",
         title: "Unsupported format",
-        message: `“${file.name}” is not an MP4 file. ClipRescue currently accepts MP4 (H.264) only.`,
+        message: `“${file.name}” is not a supported video file. Use an MP4, MOV, MKV, WebM or MPEG-TS capture.`,
       },
     ];
   }
@@ -57,11 +57,16 @@ export function validateFile(file: Pick<File, "name" | "type" | "size">): Valida
 export interface MetadataRules {
   gameplay?: boolean;
   /**
-   * The backend only accepts H.264, so against a real backend another codec
-   * is an error. In demo mode nothing is processed and it stays a warning.
+   * Against a real backend its codec list applies (H.264, HEVC, VP9, AV1), so
+   * another codec is an error. In demo mode nothing is processed and it stays a warning.
    */
   requireH264?: boolean;
   qualifiedSizes?: readonly { width: number; height: number }[];
+  /**
+   * Local GPU rendering is on and this browser can render the clip. Cloud-only limits
+   * (codec, container, size) then become warnings shown if the user picks the cloud.
+   */
+  localCapable?: boolean;
 }
 
 /** Checks that need the inspected metadata. */
@@ -79,9 +84,18 @@ export function validateMetadata(metadata: VideoMetadata, rules: MetadataRules =
     });
   }
 
+  if (metadata.local?.path === "none") {
+    issues.push({
+      code: "UNREADABLE",
+      severity: "error",
+      title: "Unsupported clip",
+      message: metadata.local.reasons.join(" "),
+    });
+  }
+
   const longEdge = Math.max(width, height);
   const shortEdge = Math.min(width, height);
-  const qualified = (rules.gameplay && supportsGameplayUpscaling(width, height)) ||
+  const qualified = rules.localCapable || (rules.gameplay && supportsGameplayUpscaling(width, height)) ||
     rules.qualifiedSizes?.some((size) => size.width === width && size.height === height);
   if (!qualified && (longEdge > UPLOAD_LIMITS.maxLongEdge || shortEdge > UPLOAD_LIMITS.maxShortEdge)) {
     issues.push({
@@ -92,14 +106,32 @@ export function validateMetadata(metadata: VideoMetadata, rules: MetadataRules =
     });
   }
 
-  if (codec && !UPLOAD_LIMITS.preferredCodecs.includes(codec) && rules.requireH264) {
+  const cloudContainer = !metadata.container || UPLOAD_LIMITS.cloudContainers.includes(metadata.container);
+  if (!cloudContainer && !rules.localCapable && rules.requireH264) {
+    issues.push({
+      code: "UNSUPPORTED_FORMAT",
+      severity: "error",
+      title: "Unsupported container",
+      message: [
+        `This ${metadata.container} clip can't render on this device: ${metadata.local?.reasons.join(" ") || "local rendering is unavailable."}`,
+        `Cloud rendering accepts ${UPLOAD_LIMITS.cloudContainers.join(", ")}.`,
+      ].join(" "),
+    });
+  } else if (codec && !UPLOAD_LIMITS.cloudCodecs.includes(codec) && rules.localCapable) {
+    issues.push({
+      code: "CODEC_NOT_PREFERRED",
+      severity: "warning",
+      title: "Renders on your GPU",
+      message: `This clip is encoded as ${formatCodec(codec)}. It renders on this device; cloud rendering needs H.264, HEVC, VP9 or AV1.`,
+    });
+  } else if (codec && !UPLOAD_LIMITS.cloudCodecs.includes(codec) && rules.requireH264) {
     issues.push({
       code: "CODEC_NOT_SUPPORTED",
       severity: "error",
-      title: "Codec is not H.264",
-      message: `This clip is encoded as ${formatCodec(codec)}. ClipRescue currently processes H.264 video only.`,
+      title: "Unsupported codec",
+      message: `This clip is encoded as ${formatCodec(codec)}. Use H.264, HEVC, VP9 or AV1 video.`,
     });
-  } else if (codec && !UPLOAD_LIMITS.preferredCodecs.includes(codec)) {
+  } else if (codec && !UPLOAD_LIMITS.cloudCodecs.includes(codec)) {
     issues.push({
       code: "CODEC_NOT_PREFERRED",
       severity: "warning",
@@ -116,7 +148,7 @@ export function unreadableIssue(fileName: string): ValidationIssue {
     code: "UNREADABLE",
     severity: "error",
     title: "Could not read this video",
-    message: `Your browser could not decode “${fileName}”. The file may be damaged or use a codec this browser does not support. Try an H.264 MP4.`,
+    message: `Your browser could not read “${fileName}”. The file may be damaged or use a codec this browser does not support. Try an MP4, MOV, MKV or WebM with H.264, HEVC, VP9 or AV1 video.`,
   };
 }
 

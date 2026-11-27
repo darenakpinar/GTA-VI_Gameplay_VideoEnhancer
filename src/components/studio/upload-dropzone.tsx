@@ -11,8 +11,7 @@ import { cn } from "@/lib/utils";
 const ACCEPT = [...UPLOAD_LIMITS.mimeTypes, ...UPLOAD_LIMITS.extensions].join(",");
 
 export const LIMIT_SUMMARY = [
-  // The backend accepts H.264 only; demo mode processes nothing, so there it is a preference.
-  API_BASE_URL !== null ? "MP4 · H.264" : "MP4 · H.264 preferred",
+  "MP4 · MOV · MKV · WebM",
   `Up to ${UPLOAD_LIMITS.maxDurationSeconds} seconds`,
   `Up to ${formatBytes(UPLOAD_LIMITS.maxFileSizeBytes)}`,
   `Up to ${UPLOAD_LIMITS.maxLongEdge} × ${UPLOAD_LIMITS.maxShortEdge}`,

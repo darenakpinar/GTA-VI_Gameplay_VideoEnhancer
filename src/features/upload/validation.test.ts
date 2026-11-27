@@ -33,15 +33,24 @@ describe("validateFile", () => {
   it.each([
     ["clip.mov", "video/quicktime"],
     ["clip.webm", "video/webm"],
+    ["clip.mkv", "video/x-matroska"],
+    ["clip.ts", "video/mp2t"],
+  ])("accepts %s (%s)", (name, type) => {
+    expect(validateFile({ name, type, size: MB })).toEqual([]);
+  });
+
+  it.each([
+    ["clip.avi", "video/x-msvideo"],
     ["notes.txt", "text/plain"],
-    ["clip.mp4", "video/quicktime"], // the reported type wins over the extension
+    ["clip.mp4", "application/pdf"], // the reported type wins over the extension
   ])("rejects %s (%s)", (name, type) => {
     expect(codes(validateFile({ name, type, size: MB }))).toEqual(["UNSUPPORTED_FORMAT"]);
   });
 
   it("falls back to the extension when the browser reports no type", () => {
     expect(validateFile({ name: "CLIP.MP4", type: "", size: MB })).toEqual([]);
-    expect(codes(validateFile({ name: "clip.mkv", type: "", size: MB }))).toEqual(["UNSUPPORTED_FORMAT"]);
+    expect(validateFile({ name: "clip.mkv", type: "", size: MB })).toEqual([]);
+    expect(codes(validateFile({ name: "clip.avi", type: "", size: MB }))).toEqual(["UNSUPPORTED_FORMAT"]);
   });
 
   it("rejects empty files", () => {
@@ -78,8 +87,8 @@ describe("validateMetadata", () => {
     ]);
   });
 
-  it("warns, without blocking, when the codec is not H.264", () => {
-    const issues = validateMetadata(metadata({ codec: "hvc1" }));
+  it("warns, without blocking, when the codec is not one the backend takes", () => {
+    const issues = validateMetadata(metadata({ codec: "mp4v" }));
     expect(codes(issues)).toEqual(["CODEC_NOT_PREFERRED"]);
     expect(hasErrors(issues)).toBe(false);
   });
@@ -97,7 +106,7 @@ describe("validateMetadata against a real backend", () => {
     duration: 5,
     width: 640,
     height: 360,
-    codec: "hvc1",
+    codec: "mp4v",
     frameRate: 30,
   };
 
@@ -121,4 +130,40 @@ it.each([[1920, 1080], [2560, 1440], [3840, 2160]])("admits a qualified %i × %i
   const input = metadata({ width, height });
   expect(codes(validateMetadata(input))).toContain("RESOLUTION_TOO_LARGE");
   expect(validateMetadata(input, { qualifiedSizes: [{ width, height }] })).toEqual([]);
+});
+
+describe("local GPU rendering", () => {
+  const phone = metadata({
+    container: "MKV", codec: "vp08", width: 1080, height: 1920, rotation: 90,
+    local: { path: "local", reasons: [] },
+  });
+
+  it("accepts clips this browser renders even when the cloud could not take them", () => {
+    const issues = validateMetadata(phone, { requireH264: true, localCapable: true });
+    expect(hasErrors(issues)).toBe(false);
+    expect(codes(issues)).toEqual(["CODEC_NOT_PREFERRED"]);
+  });
+
+  it("leaves HDR HEVC phone clips to the cloud, which converts them", () => {
+    const issues = validateMetadata(
+      { ...metadata({ container: "MOV", codec: "hvc1", width: 1080, height: 1920 }), hdr: true,
+        local: { path: "cloud", reasons: ["HDR video is converted to SDR in the cloud."] } },
+      { requireH264: true, localCapable: false, gameplay: true, qualifiedSizes: [{ width: 1080, height: 1920 }] },
+    );
+    expect(hasErrors(issues)).toBe(false);
+  });
+
+  it("rejects a codec neither path takes", () => {
+    const issues = validateMetadata(
+      metadata({ codec: "mp4v", local: { path: "cloud", reasons: ["This browser can't decode MPEG4 video."] } }),
+      { requireH264: true, localCapable: false },
+    );
+    expect(codes(issues)).toContain("CODEC_NOT_SUPPORTED");
+  });
+
+  it("rejects clips no path can render", () => {
+    const issues = validateMetadata(metadata({ local: { path: "none", reasons: ["Unsupported frame rate (15.00 FPS)."] } }));
+    expect(hasErrors(issues)).toBe(true);
+    expect(issues[0].message).toMatch(/15.00 FPS/);
+  });
 });

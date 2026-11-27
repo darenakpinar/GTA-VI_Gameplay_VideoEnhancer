@@ -1,31 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { captureRate, idleTime, pauseTime, Throughput } from "../../../public/browser-gpu/timing.mjs";
+import { idleTime, pauseTime, Throughput } from "../../../public/browser-gpu/timing.mjs";
 import { filterParams, measure, NO_FILTERS, tune } from "../../../public/browser-gpu/tune.mjs";
 
 describe("local render timing", () => {
-  it.each([30, 30000 / 1001])(
-    "preserves the rational input rate %d at a nonzero start",
-    (rate) => {
-      const points = Array.from(
-        { length: 300 },
-        (_, i) => Math.round((1.25 + i / rate) * 90000) / 90000,
-      );
-      expect(captureRate(points, 1 / 90000)).toBe(rate);
-    },
-  );
-  it.each([60, 60000 / 1001])("rejects %d input", (rate) => {
-    expect(() =>
-      captureRate(
-        Array.from({ length: 50 }, (_, i) => i / rate),
-        1 / 90000,
-      ),
-    ).toThrow(/already 60/);
-  });
-  it("checks timestamps inside the clip even when the average rate is exactly 30", () => {
-    const points = Array.from({ length: 30 }, (_, i) => i / 30);
-    points[10] += 0.01;
-    expect(() => captureRate(points, 1 / 90000)).toThrow(/Variable/);
-  });
   it("paces completed GPU batches at 25, 50 and 100 percent", () => {
     expect([25, 50, 100].map((effort) => idleTime(20, effort))).toEqual([
       60, 20, 0,
