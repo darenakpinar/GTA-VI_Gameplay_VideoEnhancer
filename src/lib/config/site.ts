@@ -33,6 +33,14 @@ export const NAV_ITEMS: readonly NavItem[] = [
  */
 export const API_BASE_URL: string | null = process.env.NEXT_PUBLIC_FORGE_API_URL?.trim() || null;
 
+/**
+ * Cloud GPU rendering for Gameplay Studio. Off until a FORGE GPU worker is connected in production;
+ * set NEXT_PUBLIC_CLOUD_RENDERING=1 to turn the "Render in the cloud" option back on.
+ */
+export const CLOUD_RENDERING_ENABLED = process.env.NEXT_PUBLIC_CLOUD_RENDERING === "1";
+export const CLOUD_RENDERING_OFF_NOTE =
+  "Cloud rendering isn't connected yet. Render on your own GPU in Chrome or Edge on a desktop computer.";
+
 /** Use the page's loopback host in development so the guest cookie stays same-site. */
 export function browserApiUrl(): string | null {
   if (!API_BASE_URL || typeof window === "undefined") return API_BASE_URL;

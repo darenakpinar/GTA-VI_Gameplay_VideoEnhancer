@@ -16,6 +16,7 @@ import { classifyLocalPlatform, exportFrameRate, NOT_QUALIFIED_NOTE, readPlatfor
 import { useJobs } from "@/features/jobs/use-jobs";
 import { useVideoFile } from "@/features/upload/use-video-file";
 import { asDemoClient, getEnhancementApi, IS_DEMO_MODE, toApiError } from "@/lib/api";
+import { CLOUD_RENDERING_ENABLED, CLOUD_RENDERING_OFF_NOTE } from "@/lib/config/site";
 import { cn } from "@/lib/utils";
 import type { APIError, EnhancementSettings, StudioMode } from "@/types/enhancement";
 import { GameplayCaptureGuide, GameplayHero } from "./gameplay-hero";
@@ -87,8 +88,10 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   // Local is offered only once this device passed the probe; it is the default
   // only on qualified platforms. A failed probe always falls back to cloud.
   const localAvailable = canProbe && basicProbe !== null && basicProbe.error === null;
-  const autoDestination = platform?.tier === "qualified" && localAvailable ? "local" : "cloud";
-  const local = localAvailable && (destination ?? autoDestination) === "local";
+  // With cloud rendering switched off, the device's GPU is the only path, so it is always the default.
+  const cloudEnabled = !gameplay || CLOUD_RENDERING_ENABLED;
+  const autoDestination = (platform?.tier === "qualified" || !cloudEnabled) && localAvailable ? "local" : "cloud";
+  const local = localAvailable && (cloudEnabled ? (destination ?? autoDestination) : "local") === "local";
   const [submitting, setSubmitting] = useState(false);
   // Fraction of the file sent, from the browser's own upload events. Null when not uploading.
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -136,7 +139,11 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const probe = outputHeight === 720 ? basicProbe : targetProbe;
   const qualified = profiles?.some((input) => input.width === width && input.height === height &&
     computeOutputDimensions(width, height, input.upscaleFactor, input.targetHeight).height === outputHeight) ?? false;
-  const gameplayWorkerIssue = !gameplay || IS_DEMO_MODE || backendDown
+  const gameplayWorkerIssue = !gameplay
+    ? null
+    : !cloudEnabled
+      ? CLOUD_RENDERING_OFF_NOTE
+    : IS_DEMO_MODE || backendDown
     ? null
     : !liveMode?.available
       ? liveMode?.unavailableReason ?? "Gameplay processing is waiting for a qualified GPU worker."
@@ -243,7 +250,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
         ? "Unavailable"
         : platform.tier === "qualified" ? "Free · up to 30 s" : "Not yet qualified";
   const localDescription = platform?.tier === "mobile"
-    ? platform.note
+    ? cloudEnabled ? platform.note : "Local GPU rendering needs a desktop computer with Chrome or Edge."
     : basicProbe?.error ?? "Renders on this device. Your clip never leaves it.";
 
   const status = (
@@ -305,18 +312,20 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
           <DestinationOption
             label="Render in the cloud"
             icon={<Cloud />}
-            badge={IS_DEMO_MODE ? "Demo" : "Upload"}
-            description={IS_DEMO_MODE
-              ? "Demo mode: settings and progress are simulated."
-              : "Uploads your clip to FORGE. Uses worker availability and wallet access rules."}
+            badge={!cloudEnabled ? "Coming soon" : IS_DEMO_MODE ? "Demo" : "Upload"}
+            description={!cloudEnabled
+              ? "FORGE cloud GPU rendering isn't connected yet."
+              : IS_DEMO_MODE
+                ? "Demo mode: settings and progress are simulated."
+                : "Uploads your clip to FORGE. Uses worker availability and wallet access rules."}
             selected={!local}
-            disabled={busy}
+            disabled={busy || !cloudEnabled}
             onSelect={useCloud}
           />
         </div>
         {local && platform?.tier === "unqualified" && (
           <p role="note" className="mt-3 rounded-lg bg-accent px-3 py-2.5 text-xs leading-relaxed text-accent-foreground">
-            {platform.note}
+            {cloudEnabled ? platform.note : "FORGE hasn't qualified local rendering on this browser yet. It may be slower or fail. Chrome or Edge on a desktop computer works best."}
           </p>
         )}
       </section>}
@@ -408,7 +417,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
               />
             )}
             {local ? <LocalRender key={selection} file={file} onResult={setLocalResult}
-              height={outputHeight} onPhase={setLocalPhase} onUseCloud={useCloud} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
+              height={outputHeight} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
               issue={!probe ? "Checking device support…" : probe.error ?? (metadata && !supportsGameplayUpscaling(width,height)
                 ? "Choose a landscape 720p or 1080p clip for local rendering, or render in the cloud."
                 : metadata?.frameRate && metadata.frameRate > 50 ? "Choose a 30 FPS capture for local rendering." : inputIssue)} /> : <>
