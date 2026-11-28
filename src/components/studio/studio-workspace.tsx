@@ -16,6 +16,8 @@ import { useProcessingModes } from "@/features/enhancement/use-processing-modes"
 import { classifyLocalPlatform, exportFrameRate, NOT_QUALIFIED_NOTE, readPlatformSignals, type LocalPlatform } from "@/features/enhancement/local-render";
 import { useJobs } from "@/features/jobs/use-jobs";
 import { useVideoFile } from "@/features/upload/use-video-file";
+import { restoreStudioDraft, saveStudioDraft } from "@/features/upload/studio-draft";
+import { validateFile } from "@/features/upload/validation";
 import { asDemoClient, getEnhancementApi, IS_DEMO_MODE, toApiError } from "@/lib/api";
 import { CLOUD_RENDERING_ENABLED, CLOUD_RENDERING_OFF_NOTE } from "@/lib/config/site";
 import { cn } from "@/lib/utils";
@@ -64,6 +66,22 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const [chosenSettings, setSettings] = useState<EnhancementSettings>(
     gameplay ? { mode, preset: "balanced", scale: 1 } : DEFAULT_SETTINGS,
   );
+  const draftRevision = useRef(0);
+  const [draftNotice, setDraftNotice] = useState("");
+  useEffect(() => {
+    if (!localEnabled || draftRevision.current !== 0) return;
+    let active = true;
+    void restoreStudioDraft().then((draft) => {
+      if (!active || !draft || draftRevision.current !== 0) return;
+      draftRevision.current += 1;
+      select(draft.file);
+      setSettings(draft.settings);
+      setDraftNotice("Clip and export settings restored. If a render was interrupted, start it again.");
+    }).catch(() => {
+      // Studio can still render if browser storage is unavailable.
+    });
+    return () => { active = false; };
+  }, [localEnabled, select]);
   // The run belongs to the file it was started for; a new file starts clean.
   const [run, setRun] = useState<{ jobId: string; file: File } | null>(null);
   const [destination, setDestination] = useState<"local" | "cloud" | null>(null);
@@ -234,12 +252,26 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
     }
   };
 
+  const saveDraft = (source: File | null, options: EnhancementSettings) => {
+    if (!localEnabled) return;
+    const revision = ++draftRevision.current;
+    setDraftNotice("");
+    void saveStudioDraft(source && validateFile(source).length === 0 ? source : null, options).catch(() => {
+      if (revision === draftRevision.current) {
+        setDraftNotice(source
+          ? "Browser storage couldn’t save this draft. Keep Studio open to retain your clip."
+          : "Browser storage couldn’t clear the saved draft.");
+      }
+    });
+  };
+
   const handleSelect = (next: File) => {
     setSubmitError(null);
     setLocalPhase(null);
     setLocalResult("");
     setSelection(n=>n+1);
     select(next);
+    saveDraft(next, chosenSettings);
   };
 
   const handleRemove = () => {
@@ -249,6 +281,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
     setLocalResult("");
     setSelection(n=>n+1);
     clear();
+    saveDraft(null, chosenSettings);
   };
 
   const useCloud = () => {
@@ -397,6 +430,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
 
       <div className={cn("mt-5 grid gap-5 lg:items-start", gameplay ? "lg:grid-cols-[minmax(0,1fr)_24rem]" : "lg:grid-cols-[minmax(0,1fr)_22.5rem]")}>
         <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+          {draftNotice && <p role="status" className="mb-3 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">{draftNotice}</p>}
           <SourcePanel
             file={file}
             inspection={inspection}
@@ -405,6 +439,9 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
             onRemove={handleRemove}
             gameplay={gameplay}
           />
+          {localEnabled && (
+            <p className="mt-2 text-xs text-muted-foreground">Studio saves a browser draft for up to 24 hours so you can reload this tab. Remove the clip to clear the draft.</p>
+          )}
           {gameplay && metadata && <div className="mt-4"><VideoInfoPanel metadata={metadata} /></div>}
         </div>
 
@@ -426,7 +463,9 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
                 settings={settings}
                 onChange={(targetHeight) => {
                   setSubmitError(null);
-                  setSettings({ ...settings, scale: 1, targetHeight });
+                  const next = { ...settings, scale: 1 as const, targetHeight };
+                  setSettings(next);
+                  saveDraft(file, next);
                 }}
                 disabled={busy}
                 local={local}

@@ -5,6 +5,7 @@ import { AlertTriangle, Check, Cloud, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FrameLoader } from "@/components/ui/frame-loader";
 import { FIRST_RUN_DOWNLOAD_MB, formatEta, LOCAL_STAGES } from "@/features/enhancement/local-render";
+import { isLocalRenderFinished, LOCAL_RENDER_SCOPE, saveLocalRenderRecord, type LocalRenderRecord } from "@/features/jobs/local-render-history";
 import { cn } from "@/lib/utils";
 
 type Event = {
@@ -17,8 +18,6 @@ type Event = {
   result?: File;
 };
 const worker = () => new Worker("/browser-gpu/worker.mjs", { type: "module" });
-const scope = "forge-browser-renders";
-const DONE = ["Complete", "Failed", "Canceled"];
 const STEP_LABELS = ["Model", "Warm-up", "Render", "Finalize"];
 const STAGE_TITLE: Record<string, string> = {
   "Checking capture": "Checking capture",
@@ -31,7 +30,7 @@ const STAGE_HINT: Record<string, string> = {
   "Checking capture": "Reading timestamps and tracks from your clip.",
   "Model download": `The first run downloads about ${FIRST_RUN_DOWNLOAD_MB} MB. Later runs load it from this browser.`,
   "Warm-up": "Compiling shaders and checking the model output against the reference.",
-  Rendering: "Each source frame gets an AI midpoint. Lower the effort to free up your GPU.",
+  Rendering: "Keep Studio open while your device renders. Reloading stops this run.",
   Finalizing: "Writing the MP4 and verifying frames, timing and audio.",
 };
 
@@ -70,7 +69,7 @@ export function useLocalProbe(enabled: boolean, height: number) {
 
 async function removeScratch(id: string) {
   const root = await navigator.storage.getDirectory();
-  const dir = await root.getDirectoryHandle(scope);
+  const dir = await root.getDirectoryHandle(LOCAL_RENDER_SCOPE);
   for (let attempt = 0; ; attempt++) {
     try {
       await dir.removeEntry(id);
@@ -108,13 +107,13 @@ export function LocalRender({
 }) {
   const [effort, setEffort] = useState(50);
   const [event, setEvent] = useState<Event | null>(null);
-  const active = useRef<{ w: Worker; id: string; release: () => void } | null>(
+  const active = useRef<{ w: Worker; id: string; release: () => void; record: LocalRenderRecord } | null>(
     null,
   );
   const resultUrl = useRef("");
   const effortId = useId();
   const effortHint = useId();
-  const busy = Boolean(event && !DONE.includes(event.stage));
+  const busy = Boolean(event && !isLocalRenderFinished(event.stage));
 
   function dispose() {
     const run = active.current;
@@ -122,6 +121,9 @@ export function LocalRender({
     if (resultUrl.current) URL.revokeObjectURL(resultUrl.current);
     resultUrl.current = "";
     if (run) {
+      if (!isLocalRenderFinished(run.record.stage)) {
+        saveLocalRenderRecord({ ...run.record, interrupted: true, updatedAt: Date.now() });
+      }
       run.w.terminate();
       void removeScratch(run.id)
         .catch(() => {})
@@ -162,11 +164,16 @@ export function LocalRender({
     const lifetime = new Promise<void>((resolve) => {
       release = resolve;
     });
-    active.current = { id, w, release };
+    const startedAt = Date.now();
+    const record: LocalRenderRecord = { id, fileName: file.name, startedAt, updatedAt: startedAt, stage: "Checking capture" };
+    active.current = { id, w, release, record };
     onPhase("PROCESSING");
     setEvent({ id, stage: "Checking capture" });
     const fail = (error: string) => {
       if (active.current?.id !== id) return;
+      record.lastStage = record.stage;
+      record.stage = "Failed";
+      saveLocalRenderRecord({ ...record, error, updatedAt: Date.now() });
       dispose();
       setEvent({ id, stage: "Failed", error });
       onPhase("ERROR");
@@ -176,6 +183,15 @@ export function LocalRender({
       if (data.stage === "Failed") {
         fail(data.error ?? "Render failed.");
         return;
+      }
+      const now = Date.now();
+      const persist = data.stage !== record.stage || now - record.updatedAt >= 1000;
+      record.stage = data.stage;
+      record.completed = data.completed;
+      record.total = data.total;
+      if (persist) {
+        record.updatedAt = now;
+        saveLocalRenderRecord(record);
       }
       if (data.result) {
         resultUrl.current = URL.createObjectURL(data.result);
@@ -188,9 +204,11 @@ export function LocalRender({
     w.onerror = () =>
       fail("The GPU worker stopped. Retry or select a smaller output.");
     void navigator.locks
-      .request(scope + "-" + id, async () => {
-        if (active.current?.id === id)
+      .request(LOCAL_RENDER_SCOPE + "-" + id, async () => {
+        if (active.current?.id === id) {
+          saveLocalRenderRecord(record);
           w.postMessage({ command: "start", id, file, height, effort });
+        }
         await lifetime;
       })
       .catch((e) => fail(String(e)));
@@ -198,7 +216,12 @@ export function LocalRender({
 
   function cancel() {
     const run = active.current;
-    run?.w.postMessage({ command: "cancel", id: run.id });
+    if (run) {
+      run.record.lastStage = run.record.stage;
+      run.record.stage = "Canceled";
+      saveLocalRenderRecord({ ...run.record, updatedAt: Date.now() });
+      run.w.postMessage({ command: "cancel", id: run.id });
+    }
     dispose();
     onPhase(null);
     setEvent({ id: "", stage: "Canceled" });
@@ -342,7 +365,7 @@ export function LocalRender({
           )}
           {event?.stage === "Canceled" && (
             <p role="status" className="rounded-lg bg-secondary px-3 py-2 text-xs text-foreground">
-              Render canceled. Nothing was saved.
+              Render canceled. No export was created.
             </p>
           )}
           {event?.stage === "Failed" && (

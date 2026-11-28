@@ -39,6 +39,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { EnhancementJob, EnhancementStatus } from "@/types/enhancement";
 import { isActive } from "@/types/enhancement";
+import { LocalRenderHistory } from "./local-render-history";
 
 type Filter = "all" | "active" | "completed" | "attention";
 
@@ -380,6 +381,7 @@ export function JobDashboard() {
 
   return (
     <div className="container-page pb-20">
+      <LocalRenderHistory />
       {IS_DEMO_MODE ? (
         <div data-agent-ledge role="note" className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-primary/40 bg-primary/20 px-4 py-3">
           <StatusPill tone="dark">
@@ -387,8 +389,7 @@ export function JobDashboard() {
             Demo workspace
           </StatusPill>
           <p className="min-w-0 flex-1 basis-64 text-sm leading-relaxed text-accent-foreground">
-            Jobs listed here are simulated runs you started, stored only in this browser. No accounts,
-            uploads or processing are involved in demo mode.
+            The demo jobs below are simulated and stored in this browser.
           </p>
         </div>
       ) : (
