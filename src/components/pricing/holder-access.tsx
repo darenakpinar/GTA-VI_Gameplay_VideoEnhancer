@@ -6,14 +6,59 @@ import { ArrowRight, Wallet } from "lucide-react";
 import { WalletPicker } from "@/components/studio/wallet-picker";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
-import { disconnectHolder, networkName, useHolderPolicy, useHolderVerification, verifyHolder } from "@/features/enhancement/holder-access";
+import { disconnectHolder, networkName, tierMinimum, useHolderPolicy, useHolderVerification, verifyHolder, type HolderPolicy } from "@/features/enhancement/holder-access";
 import type { WalletOption } from "@/features/enhancement/browser-wallets";
+import { CLOUD_HOLDER_VALUE_EUR, CLOUD_PRICING_MAX_SECONDS, LOCAL_HOLDER_VALUE_EUR, LOCAL_PRICING_MAX_SECONDS } from "@/features/pricing/calculator";
 import { FREE_CLIP_SECONDS } from "@/lib/config/limits";
 
+const euros = (value: number) => new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" }).format(value);
+// Token prices can be fractions of a cent; keep four significant digits.
+const tokenPrice = (value: number) =>
+  new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR", maximumSignificantDigits: 4 }).format(value);
+const tokens = (value: string | null) => (value ? Number(value).toLocaleString("en-US") : "—");
+
 const PREVIEW_TIERS = [
-  { name: "Your GPU", minimum: "€6.99", allowance: "Unlimited processing for 7 days" },
-  { name: "FORGE Cloud GPU", minimum: "€9.99", allowance: "Limited cloud credits" },
+  { name: "Your GPU", minimum: euros(LOCAL_HOLDER_VALUE_EUR), allowance: `Clips up to ${LOCAL_PRICING_MAX_SECONDS} seconds` },
+  { name: "FORGE Cloud GPU", minimum: euros(CLOUD_HOLDER_VALUE_EUR), allowance: `Clips up to ${CLOUD_PRICING_MAX_SECONDS} seconds` },
 ] as const;
+
+/** Each tier's token minimum with its euro value, then the live price or a pending note. */
+function HolderTiers({ policy }: { policy: HolderPolicy }) {
+  const value = policy.valueEur ?? { local: LOCAL_HOLDER_VALUE_EUR, cloud: CLOUD_HOLDER_VALUE_EUR };
+  const rows = [
+    { tier: "local" as const, label: `Your GPU · up to ${LOCAL_PRICING_MAX_SECONDS} s` },
+    { tier: "cloud" as const, label: `FORGE Cloud · up to ${CLOUD_PRICING_MAX_SECONDS} s` },
+  ];
+  const price = policy.price;
+  return (
+    <>
+      {rows.map(({ tier, label }) => (
+        <div key={tier} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2.5">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="text-right">
+            <span className="font-medium">{tokens(tierMinimum(policy, tier))} FORGE</span>
+            {price && <span className="text-muted-foreground"> ≈ {euros(value[tier])}</span>}
+          </dd>
+        </div>
+      ))}
+      <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2.5">
+        <dt className="text-muted-foreground">FORGE price</dt>
+        <dd className="text-right">
+          {price ? (
+            <>
+              <span className="font-medium">{tokenPrice(price.eur)}</span>
+              <span className="block text-xs text-muted-foreground">
+                Updated {new Date(price.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {price.source}
+              </span>
+            </>
+          ) : (
+            <span className="text-muted-foreground">Live price pending · fixed minimum until FORGE trades</span>
+          )}
+        </dd>
+      </div>
+    </>
+  );
+}
 
 function subscribeToHashChange(listener: () => void) {
   window.addEventListener("hashchange", listener);
@@ -106,12 +151,7 @@ function HolderConnection({ preview }: { preview: boolean }) {
           <dt className="text-muted-foreground">{preview ? "Sample network" : "Network"}</dt>
           <dd>{networkName(policy.chainId)}</dd>
         </div>
-        {!preview && (
-          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2.5">
-            <dt className="text-muted-foreground">Minimum balance</dt>
-            <dd className="font-medium">{policy.minimum} FORGE</dd>
-          </div>
-        )}
+        {!preview && <HolderTiers policy={policy} />}
       </dl>
       {!preview && <p className="text-sm text-muted-foreground">Sign a message to verify ownership. Your tokens stay in your wallet.</p>}
       {verification ? (

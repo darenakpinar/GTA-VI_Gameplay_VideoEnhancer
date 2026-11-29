@@ -14,11 +14,34 @@ interface HolderVerification {
   expiresAt: number;
 }
 
-interface HolderPolicy {
+export type HolderTier = "local" | "cloud";
+
+export interface HolderPrice {
+  /** Price of one token in euros and US dollars. */
+  eur: number;
+  usd: number;
+  /** ISO time the price was read. */
+  updatedAt: string;
+  source: string;
+}
+
+export interface HolderPolicy {
   enabled: boolean;
+  /** Local-tier minimum in whole tokens (kept for older API responses). */
   minimum: string | null;
   chainId: number | null;
   tokenAddress: string | null;
+  /** Whole-token minimums per tier; follow the live EUR price when `price` is set. */
+  minimums?: Record<HolderTier, string> | null;
+  /** Euro value each tier requires. */
+  valueEur?: Record<HolderTier, number>;
+  /** Live price, or null until the token has a priced pool (minimums then use the fixed floor). */
+  price?: HolderPrice | null;
+}
+
+/** Whole tokens a tier needs, falling back to the single `minimum` from older APIs. */
+export function tierMinimum(policy: HolderPolicy, tier: HolderTier): string | null {
+  return policy.minimums?.[tier] ?? policy.minimum;
 }
 
 async function walletApi<T>(path: string, body?: object): Promise<T> {

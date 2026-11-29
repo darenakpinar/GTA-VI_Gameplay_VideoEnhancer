@@ -72,8 +72,19 @@ class Settings(BaseSettings):
     # Holder access stays closed until all four settings identify the intended deployment.
     holder_chain_id: int | None = Field(default=None, gt=0)
     holder_token_address: str | None = Field(default=None, pattern=r"^0x[0-9a-fA-F]{40}$")
+    # Fallback minimum in whole tokens, used until a live price is available.
     holder_min_tokens: int | None = Field(default=None, gt=0)
     holder_rpc_url: str | None = None
+    # Live pricing: each tier's minimum is the euro value below divided by the token's
+    # EUR price (DexScreener pool price in USD over Chainlink EUR/USD), rounded up.
+    holder_live_pricing: bool = True
+    holder_min_value_eur_local: float = Field(default=4.99, gt=0)
+    holder_min_value_eur_cloud: float = Field(default=7.99, gt=0)
+    # Pools thinner than this are ignored, so a tiny pool can't set the price.
+    holder_min_liquidity_usd: float = Field(default=10_000, ge=0)
+    # Chainlink EUR/USD on Ethereum mainnet.
+    holder_eur_usd_feed: str = Field(default="0xb49f677943BC038e9857d61E7d053CaA2C1734C1", pattern=r"^0x[0-9a-fA-F]{40}$")
+    holder_price_url: str = "https://api.dexscreener.com/latest/dex/tokens/"
 
     # --- Processing --------------------------------------------------------
     ffmpeg_path: str = "ffmpeg"

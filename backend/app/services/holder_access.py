@@ -8,6 +8,7 @@ from redis import Redis
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.security import hash_session_token
+from app.services.token_price import holder_minimums
 
 FREE_CLIP_SECONDS = 10
 VERIFICATION_TTL_SECONDS = 15 * 60
@@ -35,8 +36,10 @@ def require_configuration(settings: Settings) -> None:
         )
 
 
-def check_balance(settings: Settings, address: str) -> None:
+def check_balance(settings: Settings, address: str, minimum_tokens: int | None = None) -> None:
+    """Require at least `minimum_tokens` whole tokens (default: the fixed fallback minimum)."""
     require_configuration(settings)
+    minimum = minimum_tokens if minimum_tokens is not None else settings.holder_min_tokens
     contract = settings.holder_token_address
 
     def rpc(client: httpx.Client, method: str, params: list) -> str:
@@ -67,11 +70,11 @@ def check_balance(settings: Settings, address: str) -> None:
         raise ApiError(
             503, "BALANCE_UNAVAILABLE", "The token balance could not be verified. Try again shortly.", retryable=True
         ) from exc
-    if balance < settings.holder_min_tokens * 10**decimals:
+    if balance < minimum * 10**decimals:
         raise ApiError(
             403,
             "INSUFFICIENT_FORGE",
-            f"This wallet needs at least {settings.holder_min_tokens:,} FORGE for longer clips.",
+            f"This wallet needs at least {minimum:,} FORGE for longer clips.",
         )
 
 
@@ -82,4 +85,6 @@ def require_holder(redis: Redis, settings: Settings, token: str) -> None:
         raise ApiError(
             403, "WALLET_REQUIRED", f"Connect and verify your wallet to export a clip over {FREE_CLIP_SECONDS} seconds."
         )
-    check_balance(settings, address.decode() if isinstance(address, bytes) else address)
+    # Cloud exports use the cloud tier, priced live in euros when a price is available.
+    minimum = holder_minimums(settings, redis).cloud
+    check_balance(settings, address.decode() if isinstance(address, bytes) else address, minimum)

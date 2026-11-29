@@ -12,7 +12,11 @@ import { useHolderPolicy } from "@/features/enhancement/holder-access";
  * `undefined` while loading, `null` when no address is configured.
  */
 export function useTokenAddress(): string | null | undefined {
-  const policy = useHolderPolicy();
+  return tokenAddressFrom(useHolderPolicy());
+}
+
+/** The validated contract address from an already-loaded policy. */
+export function tokenAddressFrom(policy: { tokenAddress: string | null } | null | undefined): string | null | undefined {
   if (policy === undefined) return undefined;
   const address = policy?.tokenAddress ?? null;
   return address && /^0x[0-9a-fA-F]{40}$/.test(address) ? address : null;

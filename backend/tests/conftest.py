@@ -199,6 +199,8 @@ def env(tmp_path: Path, database_url: str) -> Iterator[Env]:
         heartbeat_interval_seconds=0.2,
         job_max_attempts=3,
         max_active_jobs_per_owner=5,
+        # No network in tests; test_token_price.py turns this on with stubbed sources.
+        holder_live_pricing=False,
     )
     engine = build_engine(database_url)
     Base.metadata.create_all(engine)

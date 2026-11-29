@@ -21,6 +21,7 @@ from app.services.holder_access import (
     verification_key,
 )
 from app.services.sessions import rotate_session
+from app.services.token_price import holder_minimums
 from app.services.wallet_events import record_wallet_event
 
 from .deps import DbDep, OptionalOwner, RedisDep, RequiredOwner, SettingsDep, limit, session_token
@@ -38,12 +39,24 @@ class WalletProof(WalletAddress):
 
 
 @router.get("/policy")
-def policy(settings: SettingsDep) -> dict:
+def policy(response: Response, redis: RedisDep, settings: SettingsDep) -> dict:
+    """Holder requirements. Minimums follow the live EUR price when one is available."""
+    response.headers["Cache-Control"] = "no-store"
+    enabled = configured(settings)
+    minimums = holder_minimums(settings, redis) if enabled else None
+    quote = minimums.quote if minimums else None
     return {
-        "enabled": configured(settings),
+        "enabled": enabled,
         "chainId": settings.holder_chain_id,
         "tokenAddress": settings.holder_token_address,
-        "minimum": str(settings.holder_min_tokens) if settings.holder_min_tokens else None,
+        # Kept for older clients: the local tier.
+        "minimum": str(minimums.local) if minimums else (str(settings.holder_min_tokens) if settings.holder_min_tokens else None),
+        "minimums": {"local": str(minimums.local), "cloud": str(minimums.cloud)} if minimums else None,
+        "valueEur": {"local": settings.holder_min_value_eur_local, "cloud": settings.holder_min_value_eur_cloud},
+        "price": {
+            "eur": quote.price_eur, "usd": quote.price_usd, "updatedAt": quote.updated_at,
+            "source": f"{quote.dex or 'dex'} via DexScreener, EUR/USD from Chainlink",
+        } if quote else None,
     }
 
 
@@ -102,7 +115,8 @@ def verify(body: WalletProof, request: Request, owner: OptionalOwner, db: DbDep,
         raise ApiError(403, "INVALID_SIGNATURE", "Wallet ownership could not be verified.") from exc
     if signer != address:
         raise ApiError(403, "INVALID_SIGNATURE", "Wallet ownership could not be verified.")
-    check_balance(settings, address)
+    # Verification proves the local tier; cloud exports check the cloud tier at submission.
+    check_balance(settings, address, holder_minimums(settings, redis).local)
     token = rotate_session(db, owner, session_token(request))
     redis.setex(verification_key(token, settings), VERIFICATION_TTL_SECONDS, address)
     record_wallet_event(db, chain_id=settings.holder_chain_id, address=address, event=WalletEvent.VERIFIED)

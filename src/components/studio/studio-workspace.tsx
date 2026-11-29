@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { FrameLoader } from "@/components/ui/frame-loader";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Switch } from "@/components/ui/switch";
-import { getHolderVerification, networkName, useHolderPolicy, useHolderVerification, verifyHolder } from "@/features/enhancement/holder-access";
+import { getHolderVerification, networkName, tierMinimum, useHolderPolicy, useHolderVerification, verifyHolder } from "@/features/enhancement/holder-access";
+import { LOCAL_HOLDER_VALUE_EUR, LOCAL_PRICING_MAX_SECONDS } from "@/features/pricing/calculator";
 import type { WalletOption } from "@/features/enhancement/browser-wallets";
 import { deriveStudioPhase, phaseLabel, type StudioPhase } from "@/features/enhancement/phase";
 import { DEFAULT_SETTINGS } from "@/features/enhancement/presets";
@@ -148,7 +149,13 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const metadata = inspection?.status === "ready" ? inspection.metadata : null;
   const holderPolicy = useHolderPolicy();
   const needsHolder = !local && !IS_DEMO_MODE && metadata !== null && metadata.duration > FREE_CLIP_SECONDS;
-  const [holderVerification, setHolderVerification] = useHolderVerification(needsHolder && holderPolicy?.enabled === true);
+  // Local clips longer than the free length can render up to LOCAL_PRICING_MAX_SECONDS for a verified holder.
+  const localLong = local && !IS_DEMO_MODE && metadata !== null && metadata.duration > FREE_CLIP_SECONDS;
+  const [holderVerification, setHolderVerification] = useHolderVerification((needsHolder || localLong) && holderPolicy?.enabled === true);
+  const localHolder = local && holderPolicy?.enabled === true && Boolean(holderVerification);
+  const localMax = localHolder ? LOCAL_PRICING_MAX_SECONDS : FREE_CLIP_SECONDS;
+  const [localPickerOpen, setLocalPickerOpen] = useState(false);
+  const connectButton = useRef<HTMLButtonElement>(null);
   const [verifying, setVerifying] = useState(false);
   const [walletPickerOpen, setWalletPickerOpen] = useState(false);
   const [pendingWallet, setPendingWallet] = useState<string | null>(null);
@@ -157,8 +164,9 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const busy = phase === "PROCESSING" || phase === "UPLOADING" || submitting;
   // Local renders can trim the clip, crop black bars (off by default) and scale pictures
   // larger than 1080p down on the GPU; outputs follow the picture that renders.
-  // Free local renders cover up to FREE_CLIP_SECONDS; longer clips are trimmed to that.
-  const trim = metadata ? (trimWindow(metadata.duration, trimRequest, FREE_CLIP_SECONDS) as TrimRange) : null;
+  // Free local renders cover up to FREE_CLIP_SECONDS (verified holders: LOCAL_PRICING_MAX_SECONDS);
+  // longer clips are trimmed to that.
+  const trim = metadata ? (trimWindow(metadata.duration, trimRequest, localMax) as TrimRange) : null;
   const bars = local ? metadata?.bars ?? null : null;
   const crop = bars && cropBars ? bars : null;
   const turned = metadata?.rotation === 90 || metadata?.rotation === 270;
@@ -456,7 +464,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
             onSelect={handleSelect}
             onRemove={handleRemove}
             gameplay={gameplay}
-            trim={local && trim && metadata?.local?.path === "local" ? { value: trim, onChange: setTrimRequest, max: FREE_CLIP_SECONDS } : undefined}
+            trim={local && trim && metadata?.local?.path === "local" ? { value: trim, onChange: setTrimRequest, max: localMax } : undefined}
             trimming={localEnabled}
           />
           {localEnabled && (
@@ -506,22 +514,61 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
                 } : null}
               />
             )}
-            {local ? <LocalRender key={selection} file={file} onResult={(url, aiDetail) => { setLocalResult(url); setAiDetailResult(aiDetail === true); }}
+            {local ? <>
+            <LocalRender key={selection} file={file} onResult={(url, aiDetail) => { setLocalResult(url); setAiDetailResult(aiDetail === true); }}
               allowAiDetail={process.env.NEXT_PUBLIC_BROWSER_AI_DETAIL === "1" &&
                 ((width === 1280 && height === 720) || (width === 1920 && height === 1080)) &&
                 (outputSize.width === 2560 || outputSize.width === 3840)}
               height={localTarget} style={local ? settings.style ?? "standard" : "standard"} trim={trim} crop={crop} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
-              issue={metadata && (trim ? trim.end - trim.start : metadata.duration) > FREE_CLIP_SECONDS + 0.00001
-                ? `Choose up to ${FREE_CLIP_SECONDS} seconds of the clip with the trim handles for a free browser GPU render.`
+              issue={metadata && (trim ? trim.end - trim.start : metadata.duration) > localMax + 0.00001
+                ? `Choose up to ${localMax} seconds of the clip with the trim handles${localHolder ? "." : " for a free browser GPU render."}`
                 : !probe ? "Checking device support…" : probe.error ?? (metadata?.local && metadata.local.path !== "local"
                 ? `${metadata.local.reasons.join(" ")}${metadata.local.path === "cloud" ? cloudEnabled ? " Render it in the cloud." : " Cloud rendering isn't available yet, so this clip can't render here." : ""}`
-                : null)} /> : <>
+                : null)} />
+            {localLong && holderPolicy?.enabled && (
+              <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-accent px-3 py-2.5 text-sm text-accent-foreground">
+                <span>
+                  {localHolder
+                    ? `Wallet verified: renders on your GPU can cover up to ${LOCAL_PRICING_MAX_SECONDS} seconds.`
+                    : `Render up to ${LOCAL_PRICING_MAX_SECONDS} seconds with ${Number(tierMinimum(holderPolicy, "local") ?? 0).toLocaleString("en-US")} FORGE${holderPolicy.price ? ` (≈ €${(holderPolicy.valueEur?.local ?? LOCAL_HOLDER_VALUE_EUR).toFixed(2)})` : ""} in your wallet. Your tokens stay in your wallet.`}
+                </span>
+                {!localHolder && (
+                  <Button ref={connectButton} type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy || holderVerification === undefined}
+                    onClick={() => { setWalletError(""); setLocalPickerOpen(true); }}>
+                    Connect wallet
+                  </Button>
+                )}
+                <WalletPicker
+                  open={localPickerOpen}
+                  onOpenChange={setLocalPickerOpen}
+                  onSelect={async (wallet) => {
+                    if (!wallet.provider) return;
+                    setPendingWallet(wallet.id);
+                    setWalletError("");
+                    try {
+                      setHolderVerification(await verifyHolder(holderPolicy, wallet.provider));
+                      setLocalPickerOpen(false);
+                    } catch (cause) {
+                      setWalletError(cause instanceof Error ? cause.message : "Wallet verification failed. Try again.");
+                    } finally {
+                      setPendingWallet(null);
+                    }
+                  }}
+                  network={networkName(holderPolicy.chainId)}
+                  chainId={holderPolicy.chainId}
+                  pendingWallet={pendingWallet}
+                  error={walletError}
+                  returnFocus={() => connectButton.current?.focus({ preventScroll: true })}
+                />
+              </div>
+            )}
+            </> : <>
             {needsHolder && (
               <p role="status" className="my-3 rounded-lg bg-accent px-3 py-2.5 text-sm text-accent-foreground">
                 {holderPolicy?.enabled && holderVerification
                   ? "Wallet verified for longer cloud exports."
                   : holderPolicy?.enabled
-                  ? `This clip requires a wallet holding at least ${holderPolicy.minimum} FORGE.`
+                  ? `This clip requires a wallet holding at least ${Number(tierMinimum(holderPolicy, "cloud") ?? 0).toLocaleString("en-US")} FORGE.`
                   : `Holder access is unavailable. Trim this clip to ${FREE_CLIP_SECONDS} seconds for a free export.`}{" "}
                 <Link href="/pricing" className="underline underline-offset-4">Pricing</Link>
               </p>
