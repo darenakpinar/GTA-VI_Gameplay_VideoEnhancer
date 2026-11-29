@@ -8,6 +8,8 @@ import type { Inspection } from "@/features/upload/use-video-file";
 import type { ValidationIssue } from "@/features/upload/validation";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { TrimRange } from "@/types/enhancement";
+import { TrimControl } from "./trim-control";
 import { FilePickerButton, UploadDropzone } from "./upload-dropzone";
 
 type SourceMessage = Omit<ValidationIssue, "code"> & { code: ValidationIssue["code"] | "LOW_SOURCE_RESOLUTION" };
@@ -43,14 +45,40 @@ export function ValidationMessages({ issues }: { issues: readonly SourceMessage[
   );
 }
 
-function PreviewPlayer({ url, fileName }: { url: string; fileName: string }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-
+function PreviewPlayer({
+  url,
+  fileName,
+  videoRef,
+  range,
+}: {
+  url: string;
+  fileName: string;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  /** Playback stays inside this window (the trim), looping back to its start. */
+  range?: TrimRange;
+}) {
   // Stop playback when the Studio unmounts or its route is hidden.
   useEffect(() => {
     const video = videoRef.current;
     return () => video?.pause();
-  }, []);
+  }, [videoRef]);
+
+  const start = range?.start;
+  const end = range?.end;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || start === undefined || end === undefined) return;
+    const keep = () => {
+      if (video.paused) return;
+      if (video.currentTime >= end || video.currentTime < start - 0.05) video.currentTime = start;
+    };
+    video.addEventListener("timeupdate", keep);
+    video.addEventListener("play", keep);
+    return () => {
+      video.removeEventListener("timeupdate", keep);
+      video.removeEventListener("play", keep);
+    };
+  }, [videoRef, start, end]);
 
   return (
     <video
@@ -73,6 +101,8 @@ export function SourcePanel({
   onSelect,
   onRemove,
   gameplay = false,
+  trim,
+  trimming = false,
 }: {
   file: File | null;
   inspection: Inspection | null;
@@ -81,11 +111,16 @@ export function SourcePanel({
   onSelect: (file: File) => void;
   onRemove: () => void;
   gameplay?: boolean;
+  /** Trim handles under the preview (local GPU rendering). */
+  trim?: { value: TrimRange; onChange: (value: TrimRange) => void; max?: number };
+  /** Local GPU rendering is on, so long clips can be trimmed after loading. */
+  trimming?: boolean;
 }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
   if (!file || !inspection) {
     return (
       <section aria-label="Source video" className="surface p-3">
-        <UploadDropzone onSelect={onSelect} gameplay={gameplay} />
+        <UploadDropzone onSelect={onSelect} gameplay={gameplay} trimming={trimming} />
       </section>
     );
   }
@@ -136,7 +171,24 @@ export function SourcePanel({
         </div>
       )}
 
-      {inspection.status === "ready" && <PreviewPlayer url={inspection.url} fileName={file.name} />}
+      {inspection.status === "ready" && (
+        <PreviewPlayer url={inspection.url} fileName={file.name} videoRef={videoRef} range={trim?.value} />
+      )}
+      {inspection.status === "ready" && trim && (
+        <TrimControl
+          duration={inspection.metadata.duration}
+          value={trim.value}
+          onChange={trim.onChange}
+          max={trim.max}
+          disabled={locked}
+          onSeek={(seconds) => {
+            const video = videoRef.current;
+            if (!video) return;
+            video.pause();
+            video.currentTime = seconds;
+          }}
+        />
+      )}
 
       {issues.length > 0 && (
         <div className="p-4">

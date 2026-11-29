@@ -12,7 +12,7 @@ import {
   parseAvcSps,
   deserializeAvcDecoderConfigurationRecord,
 } from "./vendor/avc.mjs";
-import { avcLevel, conform, describe, MAX_SECONDS } from "./source.mjs";
+import { avcLevel, conform, describe, MAX_SECONDS, trimWindow, windowFrames } from "./source.mjs";
 
 // MP4, MOV, MKV, WebM and MPEG-TS captures.
 export const INPUT_FORMATS = [MP4, QTFF, MATROSKA, WEBM, MPEG_TS];
@@ -30,7 +30,7 @@ export async function timestamps(track, limit, signal) {
   )) {
     signal.throwIfAborted();
     if (points.length >= limit)
-      throw Error(`Too many frames for a ${MAX_SECONDS}-second clip.`);
+      throw Error(`Too many frames (over ${limit.toLocaleString("en-US")}).`);
     points.push(p.timestamp);
   }
   return points.sort((a, b) => a - b);
@@ -50,21 +50,25 @@ async function avcFlags(video) {
     hdr: headers.some((header) => [16, 18].includes(header?.transferCharacteristics)),
   };
 }
-// Describe the clip and lay its frames on a constant-rate grid. Throws only for clips no
-// path can render; whether this browser can is decided by route() in source.mjs.
-export async function inspect(input, signal) {
+// Longest source clip whose timestamps are read to place a trim window (an hour at 60 FPS).
+export const MAX_SOURCE_FRAMES = 60 * 3600;
+// Describe the clip and lay the frames inside the trim window (seconds from the first
+// frame; the first MAX_SECONDS when omitted) on a constant-rate grid. Throws only for
+// clips no path can render; whether this browser can is decided by route() in source.mjs.
+export async function inspect(input, signal, request = null) {
   const desc = await describe(input);
   const flags = await avcFlags((await input.getVideoTracks())[0]);
   desc.interlaced = flags.interlaced;
   desc.hdr ||= flags.hdr;
-  if (desc.duration > MAX_SECONDS + 0.00001)
-    throw Error(`Trim the clip to ${MAX_SECONDS} seconds.`);
+  const trim = trimWindow(desc.duration, request);
   const [video] = await input.getVideoTracks();
   const audio = await input.getAudioTracks();
-  const times = await timestamps(video, 60 * MAX_SECONDS + 2, signal);
+  const all = await timestamps(video, MAX_SOURCE_FRAMES, signal);
+  const { from, to } = windowFrames(all, trim, desc.start);
+  const times = all.slice(from, to);
   const grid = conform(times, 1 / (await video.getTimeResolution()));
-  if (grid.slots.length / grid.rate > MAX_SECONDS + 0.00001)
-    throw Error(`Trim the clip to ${MAX_SECONDS} seconds.`);
+  if (grid.slots.length / grid.rate > MAX_SECONDS + 1 / grid.rate + 0.00001)
+    throw Error(`Choose up to ${MAX_SECONDS} seconds of the clip with the trim handles.`);
   return {
     desc,
     video,
@@ -75,6 +79,11 @@ export async function inspect(input, signal) {
     grid,
     rate: grid.rate,
     start: desc.start,
+    trim,
+    // Whether the window leaves out part of the clip (decode and audio are limited to it).
+    trimmed: from > 0 || to < all.length,
+    // Output time zero, in source seconds: the window's start.
+    base: desc.start + trim.start,
   };
 }
 

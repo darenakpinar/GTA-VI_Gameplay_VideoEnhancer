@@ -7,7 +7,7 @@ import { FrameLoader } from "@/components/ui/frame-loader";
 import { FIRST_RUN_DOWNLOAD_MB, formatEta, LOCAL_STAGES } from "@/features/enhancement/local-render";
 import { isLocalRenderFinished, LOCAL_RENDER_SCOPE, saveLocalRenderRecord, type LocalRenderRecord } from "@/features/jobs/local-render-history";
 import { cn } from "@/lib/utils";
-import type { RenderStyle } from "@/types/enhancement";
+import type { CropRect, RenderStyle, TrimRange } from "@/types/enhancement";
 
 type Event = {
   id: string;
@@ -95,6 +95,8 @@ export function LocalRender({
   onResult,
   height,
   style = "standard",
+  trim = null,
+  crop = null,
   disabled,
   issue,
   onPhase,
@@ -107,6 +109,10 @@ export function LocalRender({
   height: number;
   /** "cinematic" adds the film-look grade. */
   style?: RenderStyle;
+  /** Part of the clip to render, in seconds from its first frame. */
+  trim?: TrimRange | null;
+  /** Picture rectangle in coded pixels (Crop black bars), or null for the whole frame. */
+  crop?: CropRect | null;
   disabled: boolean;
   issue: string | null;
   onPhase: (value: "PROCESSING" | "COMPLETE" | "ERROR" | null) => void;
@@ -216,7 +222,7 @@ export function LocalRender({
       .request(LOCAL_RENDER_SCOPE + "-" + id, async () => {
         if (active.current?.id === id) {
           saveLocalRenderRecord(record);
-          w.postMessage({ command: "start", id, file, height, effort, style, upscaleMethod: method });
+          w.postMessage({ command: "start", id, file, height, effort, style, upscaleMethod: method, trim, crop });
         }
         await lifetime;
       })
