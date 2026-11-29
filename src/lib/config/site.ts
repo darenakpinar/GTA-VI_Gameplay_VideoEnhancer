@@ -7,11 +7,6 @@ export const SITE = {
     "FORGE is building ClipRescue, an AI video-enhancement platform for upscaling, restoring and cleaning up footage.",
 } as const;
 
-const contractUrl = process.env.NEXT_PUBLIC_FORGE_TOKEN_CONTRACT_URL?.trim();
-export const TOKEN_CONTRACT_URL = contractUrl && /^https:\/\/[^\s]+$/i.test(contractUrl)
-  ? contractUrl
-  : null;
-
 // Cloudflare Web Analytics site token (cookie-free page-view counting). Unset: no beacon loads.
 const analyticsToken = process.env.NEXT_PUBLIC_CF_WEB_ANALYTICS_TOKEN?.trim();
 export const CF_WEB_ANALYTICS_TOKEN = analyticsToken && /^[0-9a-f]{32}$/i.test(analyticsToken)
@@ -48,7 +43,7 @@ export const API_BASE_URL: string | null = process.env.NEXT_PUBLIC_FORGE_API_URL
  * Cloud GPU rendering for Gameplay Studio. Off until a FORGE GPU worker is connected in production;
  * set NEXT_PUBLIC_CLOUD_RENDERING=1 to turn the "Render in the cloud" option back on.
  */
-export const CLOUD_RENDERING_ENABLED = TOKEN_CONTRACT_URL !== null || process.env.NEXT_PUBLIC_CLOUD_RENDERING === "1";
+export const CLOUD_RENDERING_ENABLED = process.env.NEXT_PUBLIC_CLOUD_RENDERING === "1";
 export const CLOUD_RENDERING_OFF_NOTE =
   "Cloud rendering isn't connected yet. Render on your own GPU in Chrome or Edge on a desktop computer.";
 

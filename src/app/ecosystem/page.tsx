@@ -19,8 +19,8 @@ import { Reveal } from "@/components/layout/reveal";
 import { PageHero, SectionHeader } from "@/components/layout/section";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
+import { TokenStatusPill } from "@/components/token/token-contract";
 import { FREE_CLIP_SECONDS, UPLOAD_LIMITS } from "@/lib/config/limits";
-import { TOKEN_CONTRACT_URL } from "@/lib/config/site";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
@@ -124,11 +124,11 @@ const UTILITY: { title: string; body: string; status: string; tone: Tone }[] = [
 ];
 
 const CLEAR = [
-  "Find the official contract link on the Pricing page.",
+  "Find the official contract address on the Pricing page.",
   "$FORGE is not an investment product. We make no promise of appreciation or returns.",
 ] as const;
 
-const PHASES: { label: string; title: string; body: string; status: string; tone: Tone }[] = [
+const PHASES: { label: string; title: string; body: string; status: string; tone: Tone; token?: boolean }[] = [
   {
     label: "Phase 1",
     title: "Product foundation",
@@ -153,9 +153,11 @@ const PHASES: { label: string; title: string; body: string; status: string; tone
   {
     label: "Phase 4",
     title: "$FORGE launch",
-    body: "The official Ethereum contract is listed on Pricing when published.",
-    status: TOKEN_CONTRACT_URL ? "Active" : "Contract pending",
-    tone: TOKEN_CONTRACT_URL ? "green" : "neutral",
+    body: "The official Ethereum contract address is listed on Pricing when published.",
+    // Shown live from the API's token address; these values are only the fallback.
+    status: "Contract pending",
+    tone: "neutral",
+    token: true,
   },
   {
     label: "Later",
@@ -209,9 +211,7 @@ export default function EcosystemPage() {
           <StatusPill tone="green" dot>
             Hybrid GPU · Live
           </StatusPill>
-          <StatusPill tone={TOKEN_CONTRACT_URL ? "green" : "neutral"} dot>
-            $FORGE · {TOKEN_CONTRACT_URL ? "Active" : "Contract pending"}
-          </StatusPill>
+          <TokenStatusPill prefix="$FORGE · " />
         </div>
       </PageHero>
 
@@ -323,9 +323,7 @@ export default function EcosystemPage() {
         <div className="container-page py-20 sm:py-24">
           <div className="grid gap-12 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16">
             <div>
-              <StatusPill tone={TOKEN_CONTRACT_URL ? "green" : "neutral"} dot>
-                {TOKEN_CONTRACT_URL ? "Active" : "Contract pending"}
-              </StatusPill>
+              <TokenStatusPill />
               <h2 className="mt-4 text-3xl leading-[1.12] font-semibold tracking-[-0.03em] text-foreground sm:text-[2.5rem]">
                 $FORGE holder access
               </h2>
@@ -391,10 +389,12 @@ export default function EcosystemPage() {
             >
               <div className="flex items-center justify-between gap-3">
                 <span className="font-mono text-xs text-muted-foreground">{phase.label}</span>
-                <StatusPill tone={phase.tone} dot={phase.status === "Active"}>
-                  {phase.status === "Done" && <Check aria-hidden />}
-                  {phase.status}
-                </StatusPill>
+                {phase.token ? <TokenStatusPill /> : (
+                  <StatusPill tone={phase.tone} dot={phase.status === "Active"}>
+                    {phase.status === "Done" && <Check aria-hidden />}
+                    {phase.status}
+                  </StatusPill>
+                )}
               </div>
               <h3 className="mt-5 text-base font-semibold text-foreground">{phase.title}</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{phase.body}</p>

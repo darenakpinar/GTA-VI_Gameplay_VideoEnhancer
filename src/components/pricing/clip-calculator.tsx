@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { useProcessingModes } from "@/features/enhancement/use-processing-modes";
 import { CLOUD_HOLDER_VALUE_EUR, CLOUD_PRICING_MAX_SECONDS, LOCAL_HOLDER_VALUE_EUR, LOCAL_PRICING_MAX_SECONDS, estimateClip } from "@/features/pricing/calculator";
 import { FREE_CLIP_SECONDS } from "@/lib/config/limits";
-import { CLOUD_RENDERING_ENABLED, TOKEN_CONTRACT_URL } from "@/lib/config/site";
+import { useTokenAddress } from "@/components/token/token-contract";
+import { CLOUD_RENDERING_ENABLED } from "@/lib/config/site";
 
 const control = "mt-2 h-11 w-full rounded-lg border border-input bg-background px-3";
 const localEnabled = process.env.NEXT_PUBLIC_BROWSER_GPU === "1";
@@ -17,6 +18,7 @@ export function ClipCalculator() {
   const [output, setOutput] = useState("original");
   const [seconds, setSeconds] = useState(String(FREE_CLIP_SECONDS));
   const modes = useProcessingModes();
+  const tokenAddress = useTokenAddress();
   const cloud = modes?.find((mode) => mode.id === "gameplay");
   const destination = preferCloud ? "cloud" : "local";
   const maxDuration = destination === "local" ? LOCAL_PRICING_MAX_SECONDS : CLOUD_PRICING_MAX_SECONDS;
@@ -67,7 +69,7 @@ export function ClipCalculator() {
                   <p className="text-sm text-muted-foreground">Cloud jobs wait for a qualified GPU worker. The holder requirement is based on the value of your FORGE balance in euros.</p>
                 )}
                 {estimate.requiresHolder && (
-                  <p className="text-sm font-medium">{TOKEN_CONTRACT_URL ? "Live FORGE pricing is pending." : "The token equivalent will be available once FORGE has a live price."} Your tokens stay in your wallet. {destination === "cloud" && "Each verified wallet gets 300 seconds of holder cloud exports per week, resetting Mondays at 00:00 UTC."}</p>
+                  <p className="text-sm font-medium">{tokenAddress ? "Live FORGE pricing is pending." : "The token equivalent will be available once FORGE has a live price."} Your tokens stay in your wallet. {destination === "cloud" && "Each verified wallet gets 300 seconds of holder cloud exports per week, resetting Mondays at 00:00 UTC."}</p>
                 )}
                 {!available && <p className="text-sm text-muted-foreground">{destination === "cloud" ? (estimate.requiresHolder ? "Five-minute holder exports are pending." : "This cloud output is currently unavailable.") : (estimate.requiresHolder ? "Longer browser GPU exports are pending." : "Browser GPU rendering is unavailable in this build.")}</p>}
               </>
