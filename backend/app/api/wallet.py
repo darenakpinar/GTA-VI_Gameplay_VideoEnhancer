@@ -12,6 +12,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.errors import ApiError
+from app.db.models import WalletEvent
 from app.services.holder_access import (
     VERIFICATION_TTL_SECONDS,
     check_balance,
@@ -20,6 +21,7 @@ from app.services.holder_access import (
     verification_key,
 )
 from app.services.sessions import rotate_session
+from app.services.wallet_events import record_wallet_event
 
 from .deps import DbDep, OptionalOwner, RedisDep, RequiredOwner, SettingsDep, limit, session_token
 
@@ -77,6 +79,7 @@ def challenge(
     token = rotate_session(db, owner, session_token(request))
     key = verification_key(token, settings)
     redis.set(f"{key}:challenge:{origin}:{address}", message, exat=expiry)
+    record_wallet_event(db, chain_id=settings.holder_chain_id, address=address, event=WalletEvent.CONNECTED)
     request.state.new_session_token = token
     return {"message": message}
 
@@ -102,6 +105,7 @@ def verify(body: WalletProof, request: Request, owner: OptionalOwner, db: DbDep,
     check_balance(settings, address)
     token = rotate_session(db, owner, session_token(request))
     redis.setex(verification_key(token, settings), VERIFICATION_TTL_SECONDS, address)
+    record_wallet_event(db, chain_id=settings.holder_chain_id, address=address, event=WalletEvent.VERIFIED)
     request.state.new_session_token = token
     return {"verified": True, "address": address, "expiresInMs": VERIFICATION_TTL_SECONDS * 1000}
 

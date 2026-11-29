@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
 from app.db.models import AssetKind, EnhancementJob, MediaAsset
+from app.services.wallet_events import wallet_summary
 
 
 def weekly_usage(session: Session) -> dict:
@@ -28,4 +29,5 @@ def weekly_usage(session: Session) -> dict:
         "enhancement.submitted": [
             {"engine": engine, "current_status": status, "count": count} for engine, status, count in jobs
         ],
+        **wallet_summary(session, since=cutoff),
     }

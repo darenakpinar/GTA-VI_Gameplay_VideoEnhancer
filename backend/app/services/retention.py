@@ -31,6 +31,7 @@ from app.db.base import utcnow
 from app.db.models import ACTIVE_STATUSES, EnhancementJob, GuestSession, MediaAsset, Owner
 from app.db.session import session_scope
 from app.services.storage import LocalStorage, Storage, StorageError
+from app.services.wallet_events import delete_old_wallet_events
 
 logger = logging.getLogger("forge.retention")
 
@@ -45,6 +46,7 @@ class CleanupReport:
     owners_deleted: int = 0
     orphan_objects_deleted: int = 0
     scratch_entries_deleted: int = 0
+    wallet_events_deleted: int = 0
 
 
 def _in_use_by_active_job():
@@ -184,11 +186,15 @@ def run_cleanup(
     *,
     work_dir: Path,
     metadata_retention: timedelta,
+    wallet_retention: timedelta | None = None,
     now: datetime | None = None,
 ) -> CleanupReport:
     purged, failed = purge_assets(factory, storage, now=now)
     report = delete_expired_metadata(factory, keep_for=metadata_retention, now=now)
     report.files_purged, report.purge_failures = purged, failed
+    if wallet_retention is not None:
+        with session_scope(factory) as session:
+            report.wallet_events_deleted = delete_old_wallet_events(session, keep_for=wallet_retention, now=now)
     report.orphan_objects_deleted = sweep_orphan_objects(factory, storage)
     report.scratch_entries_deleted = sweep_scratch(work_dir)
     if isinstance(storage, LocalStorage):

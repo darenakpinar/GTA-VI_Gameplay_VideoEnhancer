@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import Script from "next/script";
 import { Providers } from "@/components/layout/providers";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
-import { SITE } from "@/lib/config/site";
+import { CF_WEB_ANALYTICS_TOKEN, SITE } from "@/lib/config/site";
 import "./globals.css";
 import "./theme.css";
 import "./studio/gameplay.css";
@@ -47,6 +48,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </main>
           <SiteFooter />
         </Providers>
+        {CF_WEB_ANALYTICS_TOKEN && (
+          // Cookie-free page-view counts. Loads only when a site token is configured.
+          <Script
+            src="https://static.cloudflareinsights.com/beacon.min.js"
+            data-cf-beacon={JSON.stringify({ token: CF_WEB_ANALYTICS_TOKEN })}
+            strategy="afterInteractive"
+          />
+        )}
       </body>
     </html>
   );

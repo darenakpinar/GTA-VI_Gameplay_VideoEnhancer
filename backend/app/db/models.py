@@ -87,6 +87,13 @@ TERMINAL_STATUSES: frozenset[JobStatus] = frozenset(
 )
 
 
+class WalletEvent(StrEnum):
+    #: A sign-in message was issued for the address. Ownership is not proven yet.
+    CONNECTED = "connected"
+    #: The signature matched and the balance met the holder minimum.
+    VERIFIED = "verified"
+
+
 class JobEventType(StrEnum):
     CREATED = "created"
     STATUS_CHANGED = "status_changed"
@@ -373,3 +380,26 @@ class JobRequestAlias(Base):
     __tablename__ = "job_request_aliases"
     key_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("enhancement_jobs.id", ondelete="CASCADE"), index=True)
+
+
+class WalletConnection(Base):
+    """One wallet connection or verification, for counting holders over time.
+
+    Stores the checksummed address, chain and time only: no IP address, user
+    agent or link to a guest session. Rows are deleted after
+    ``wallet_event_retention_days``.
+    """
+
+    __tablename__ = "wallet_connections"
+    __table_args__ = (
+        CheckConstraint(f"event IN ({_sql_list(WalletEvent)})", name="event_valid"),
+        CheckConstraint("length(address) = 42", name="address_length"),
+        Index("ix_wallet_connections_created_at", "created_at"),
+        Index("ix_wallet_connections_address", "address"),
+    )
+
+    id: Mapped[int] = mapped_column(_BIGINT_PK, primary_key=True, autoincrement=True)
+    chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    address: Mapped[str] = mapped_column(String(42), nullable=False)
+    event: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
