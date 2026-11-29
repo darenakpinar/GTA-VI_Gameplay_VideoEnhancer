@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { ArrowDownRight, Clapperboard, SplitSquareHorizontal } from "lucide-react";
 import { HeroVisual } from "@/components/three/hero-visual";
+import { FREE_CLIP_SECONDS } from "@/lib/config/limits";
 
 export function GameplayHero() {
   return (
@@ -25,7 +26,7 @@ export function GameplayHero() {
           <span className="text-primary">at 60 FPS.</span>
         </h1>
         <p className="mt-5 max-w-[23rem] text-sm leading-relaxed text-white/80 sm:text-base">
-          Smooth out 30 FPS captures and upscale 720p or 1080p footage to 1440p or 4K.
+          Smooth out 30 FPS captures and upscale them to 1440p or 4K.
         </p>
         <div className="mt-6 flex flex-wrap gap-2">
           <a
@@ -67,6 +68,9 @@ export function GameplayCaptureGuide() {
         </p>
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
           Footage that already has 60 unique frames per second contains the target motion, so it gets cleanup and upscaling without interpolation.
+        </p>
+        <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
+          Raw recordings work as they are. On your GPU, anything larger than 1080p is scaled down to fit, long clips are trimmed to {FREE_CLIP_SECONDS} seconds right under the preview, and black bars can be cropped in one click.
         </p>
       </div>
       <div className="gameplay-guide-visual relative hidden xl:block">

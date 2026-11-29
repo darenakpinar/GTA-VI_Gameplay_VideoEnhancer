@@ -1,7 +1,8 @@
 // Check the GPU cut test on short fixtures through the real worker.
 // Usage: node scripts/browser-gpu/cuts.mjs [work-dir]
 // Same-scene camera cuts (similar brightness) must hold the outgoing frame; fast pans
-// (48 and 96 px per frame at 30 FPS) and ordinary gameplay motion must interpolate.
+// (48 and 96 px per frame at 30 FPS), an accelerating camera turn and ordinary gameplay
+// motion must interpolate.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -43,6 +44,24 @@ const fixtures = [
     ],
     [],
   ]),
+  // A camera turn that speeds up past the ±6-cell search radius (0 → 200 px per frame
+  // over 1 s, then holds): the unmatched fraction ramps up instead of jumping, so it
+  // must interpolate throughout rather than latch into a run of held frames. The looped
+  // still repeats every sixth frame, as screen captures sometimes do mid-motion.
+  [
+    "turn-accelerating",
+    [
+      "-loop",
+      "1",
+      "-i",
+      `${gameplay}/brightwater-causeway.webp`,
+      "-vf",
+      "scale=7680:720:force_original_aspect_ratio=increase,crop=7680:720,crop=1280:720:x='if(lt(t,1),3000*t*t,3000+6000*(t-1))':y=0,fps=30",
+      "-t",
+      "1.5",
+    ],
+    [],
+  ],
   [
     "motion-boulevard",
     ["-i", `${gameplay}/boulevard-reference.mp4`, "-vf", "fps=30", "-t", "2"],

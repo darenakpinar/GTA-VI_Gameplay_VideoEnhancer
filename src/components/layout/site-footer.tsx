@@ -83,8 +83,7 @@ export function SiteFooter() {
             </p>
           )}
           <p>
-            <strong className="font-medium text-foreground">$FORGE has not launched yet.</strong> No token
-            has been issued or offered. Nothing on this site is financial advice or a promise of future
+            <Link href="/pricing#wallet-preview" className="font-medium text-foreground underline underline-offset-4">$FORGE contract and holder access</Link>. Nothing on this site is financial advice or a promise of future
             value.
           </p>
         </div>

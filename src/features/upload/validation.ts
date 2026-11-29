@@ -64,7 +64,8 @@ export interface MetadataRules {
   qualifiedSizes?: readonly { width: number; height: number }[];
   /**
    * Local GPU rendering is on and this browser can render the clip. Cloud-only limits
-   * (codec, container, size) then become warnings shown if the user picks the cloud.
+   * (codec, container, size) then become warnings shown if the user picks the cloud, and
+   * a long clip is trimmed in Studio rather than rejected.
    */
   localCapable?: boolean;
 }
@@ -74,8 +75,9 @@ export function validateMetadata(metadata: VideoMetadata, rules: MetadataRules =
   const issues: ValidationIssue[] = [];
   const { duration, width, height, codec } = metadata;
 
-  // A small tolerance so a clip encoded as 30.03 s is not rejected for rounding.
-  if (duration > UPLOAD_LIMITS.maxDurationSeconds + 0.05) {
+  // A small tolerance so a clip encoded as 30.03 s is not rejected for rounding. A clip
+  // this browser renders locally is trimmed in Studio instead.
+  if (duration > UPLOAD_LIMITS.maxDurationSeconds + 0.05 && !rules.localCapable) {
     issues.push({
       code: "DURATION_TOO_LONG",
       severity: "error",

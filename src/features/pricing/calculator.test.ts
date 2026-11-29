@@ -1,24 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { estimateClip } from "./calculator";
+import { estimateClip, readPricingExport } from "./calculator";
 
-describe("enhancement estimates", () => {
-  it("keeps a ten-second clip free while accounting for processing time", () => {
-    expect(estimateClip(10, 60, 30, 2)).toEqual({ tokens: 0, processingSeconds: 20 });
+describe("pricing access", () => {
+  it("matches Studio's ten-second cloud threshold and free local exports", () => {
+    expect(estimateClip(10, "cloud")).toEqual({ requiresHolder: false, tokensSpent: 0 });
+    expect(estimateClip(10.01, "cloud")).toEqual({ requiresHolder: true, tokensSpent: 0 });
+    expect(estimateClip(10, "local")).toEqual({ requiresHolder: false, tokensSpent: 0 });
   });
 
-  it("applies the scenario rate to the entire longer clip", () => {
-    expect(estimateClip(10.5, 60, 30, 2)).toEqual({ tokens: 21, processingSeconds: 21 });
+  it("rejects invalid or over-limit clips", () => {
+    expect(estimateClip(0, "local")).toBeNull();
+    expect(estimateClip(10.01, "local")?.requiresHolder).toBe(true);
+    expect(estimateClip(30, "local")?.requiresHolder).toBe(true);
+    expect(estimateClip(30.01, "local")).toBeNull();
+    expect(estimateClip(300, "cloud")?.requiresHolder).toBe(true);
+    expect(estimateClip(300.01, "cloud")).toBeNull();
   });
 
-  it("models multiple minutes independently of the Studio upload limit", () => {
-    expect(estimateClip(300, 60, 24, 1.5)).toEqual({ tokens: 450, processingSeconds: 750 });
-    expect(estimateClip(300, 20, 20, 0)).toEqual({ tokens: 0, processingSeconds: 300 });
-  });
-
-  it("rejects invalid estimates and rounds partial processing seconds up", () => {
-    expect(estimateClip(30, 60, 0, 1)).toBeNull();
-    expect(estimateClip(30, 60, 5, -1)).toBeNull();
-    expect(estimateClip(Infinity, 60, 5, 1)).toBeNull();
-    expect(estimateClip(1, 20, 30, 1)?.processingSeconds).toBe(1);
+  it("passes only supported output presets and destinations into Studio", () => {
+    expect(readPricingExport("cloud", "2160")).toEqual({ destination: "cloud", targetHeight: 2160 });
+    expect(readPricingExport("local", "120")).toEqual({ destination: "local", targetHeight: undefined });
+    expect(readPricingExport("invalid", "2160")).toBeUndefined();
   });
 });

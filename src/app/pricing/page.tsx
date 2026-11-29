@@ -4,6 +4,7 @@ import { ArrowRight, Timer, Wallet } from "lucide-react";
 import { PageHero } from "@/components/layout/section";
 import { ClipCalculator } from "@/components/pricing/clip-calculator";
 import { PricingHolderAccess } from "@/components/pricing/holder-access";
+import { TokenContractAddress } from "@/components/token/token-contract";
 import { Button } from "@/components/ui/button";
 import { FREE_CLIP_SECONDS } from "@/lib/config/limits";
 
@@ -30,6 +31,9 @@ export default function PricingPage() {
           <Wallet aria-hidden className="mb-6 size-6 text-primary" />
           <h2 className="text-2xl font-semibold">FORGE holder access</h2>
           <p className="mt-2 text-lg text-primary">Over {FREE_CLIP_SECONDS} seconds</p>
+          <div className="mt-5 w-full">
+            <TokenContractAddress />
+          </div>
           <PricingHolderAccess />
         </article>
       </section>

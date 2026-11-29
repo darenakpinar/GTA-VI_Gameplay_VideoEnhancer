@@ -1,3 +1,4 @@
+import { loadSuperResolution, supportsSuperResolution } from "./super-resolution.mjs";
 import {
   Output,
   Mp4OutputFormat,
@@ -21,7 +22,7 @@ import {
 } from "./gpu.mjs";
 import { measure, tune, NO_FILTERS } from "./tune.mjs";
 import { openInput, inspect, probeEncode, encoderConfig, timestamps } from "./media.mjs";
-import { cadence, geometry, readMode, route } from "./source.mjs";
+import { cadence, checkCrop, geometry, readMode, route } from "./source.mjs";
 import { pauseTime, Throughput } from "./timing.mjs";
 
 let active;
@@ -70,35 +71,47 @@ async function probe(width, height, rate = 60) {
   if (width) await probeEncode(width, height, rate);
   return adapter;
 }
-async function copyAudio(track, source, start, signal) {
+// Audio is shifted so `start` (source seconds) becomes zero. With a trim window, only
+// packets or samples that start inside [start, end) are kept. Each returns how many were
+// written and the span they cover, for export verification.
+async function copyAudio(track, source, start, signal, end = Infinity) {
   const config = await track.getDecoderConfig();
-  let packets = 0;
+  const span = { count: 0, first: null, end: null };
   for await (const p of new EncodedPacketSink(track).packets()) {
     signal.throwIfAborted();
+    if (end !== Infinity && p.timestamp < start - 0.000002) continue;
+    if (p.timestamp >= end) break;
     await source.add(p.clone({ timestamp: p.timestamp - start }), {
       decoderConfig: config,
     });
-    packets++;
+    span.first ??= p.timestamp - start;
+    span.end = p.timestamp + p.duration - start;
+    span.count++;
   }
   source.close();
-  return packets;
+  return span;
 }
 // Non-AAC audio (Opus, PCM, FLAC, AC-3, …) is decoded and re-encoded as AAC.
-async function convertAudio(track, source, start, signal) {
-  let samples = 0;
-  for await (const sample of new AudioSampleSink(track).samples()) {
+async function convertAudio(track, source, start, signal, end = Infinity, trimmed = false) {
+  const span = { count: 0, first: null, end: null };
+  const sink = new AudioSampleSink(track);
+  for await (const sample of trimmed ? sink.samples(start, end) : sink.samples()) {
     try {
       signal.throwIfAborted();
+      // A trimmed window drops the sample straddling its start rather than shift it.
+      if (trimmed && sample.timestamp < start - 0.000002) continue;
       sample.setTimestamp(sample.timestamp - start);
       if (sample.timestamp + sample.duration <= 0) continue;
       await source.add(sample);
-      samples++;
+      span.first ??= sample.timestamp;
+      span.end = sample.timestamp + sample.duration;
+      span.count++;
     } finally {
       sample.close();
     }
   }
   source.close();
-  return samples;
+  return span;
 }
 function pickStrengths(values) {
   return Object.fromEntries(
@@ -123,10 +136,17 @@ function frameBuffers(width, height) {
     luma: new Uint8Array(width * height),
   };
 }
-// Pick filter strengths for this video from frames sampled across the whole clip and
-// the encode's bits per pixel (see tune.mjs).
+// The crop rectangle of a luma plane, tightly packed.
+function cropLuma(luma, width, { x, y, width: w, height: h }) {
+  if (w === width && x === 0 && y === 0 && h * w === luma.length) return luma;
+  const out = new Uint8Array(w * h);
+  for (let r = 0; r < h; r++) out.set(luma.subarray((y + r) * width + x, (y + r) * width + x + w), r * w);
+  return out;
+}
+// Pick filter strengths for this video from frames sampled across the whole window and
+// the encode's bits per pixel (see tune.mjs). Only the cropped picture is measured.
 const SAMPLES = 8;
-async function analyse(video, times, width, height, rate, scale, signal) {
+async function analyse(video, times, width, height, rate, scale, signal, area) {
   const { host, luma } = frameBuffers(width, height);
   const n = Math.min(SAMPLES, times.length);
   const picks = Array.from(
@@ -147,7 +167,7 @@ async function analyse(video, times, width, height, rate, scale, signal) {
     } finally {
       sample.close();
     }
-    stats.push(measure(luma, width, height));
+    stats.push(measure(cropLuma(luma, width, area), area.width, area.height));
   }
   const { averageBitrate } = await video.computePacketStats();
   const bits = Number.isFinite(averageBitrate)
@@ -157,11 +177,11 @@ async function analyse(video, times, width, height, rate, scale, signal) {
 }
 // 50/60 FPS captures: mean absolute luma difference between consecutive frames, on a
 // 4-pixel lattice, to find frames repeated by a 25/30 FPS game recorded at 50/60.
-async function frameDifferences(video, width, height, signal) {
+async function frameDifferences(video, width, height, signal, window = []) {
   const { host, luma } = frameBuffers(width, height);
   let previous = null;
   const diffs = [];
-  for await (const sample of new VideoSampleSink(video).samples()) {
+  for await (const sample of new VideoSampleSink(video).samples(...window)) {
     try {
       signal.throwIfAborted();
       const frame = sample.toVideoFrame();
@@ -207,10 +227,13 @@ async function render(job, run) {
   const input = openInput(file);
   let device, renderer, output, verification, writable;
   try {
-    const clip = await inspect(input, signal);
-    const { desc, video, audio, grid, times, start } = clip;
+    const clip = await inspect(input, signal, job.trim ?? null);
+    const { desc, video, audio, grid, times, trim, trimmed, base } = clip;
+    // Decode only the trim window: from its first frame up to just after its last.
+    const window = trimmed ? [times[0], times.at(-1) + 0.0001] : [];
+    const audioEnd = trimmed ? desc.start + trim.end : Infinity;
     if (desc.decodable) desc.frameFormat = await firstFrameFormat(video);
-    const decision = route(desc, { aacEncode: await canEncodeAudio("aac") });
+    const decision = route(desc, { aacEncode: await canEncodeAudio("aac") }, trim);
     if (decision.path !== "local")
       throw Error(`${decision.reasons.join(" ")} Choose cloud rendering.`);
     const { width, height } = desc;
@@ -218,13 +241,20 @@ async function render(job, run) {
     let mode = "interpolate",
       repeats = null;
     if (grid.rate > 40) {
-      repeats = cadence(await frameDifferences(video, width, height, signal));
+      repeats = cadence(await frameDifferences(video, width, height, signal, window));
       mode = repeats.kind === "repeated" ? "rebuild" : "filter";
     }
-    const short = Math.min(width, height);
+    const crop = job.crop ?? null;
+    const area = checkCrop(crop, width, height);
+    const short = Math.min(area.width, area.height);
     if (job.height && job.height < short)
       throw Error("Choose an output at least as large as the source.");
-    const geo = geometry(desc, job.height > short ? job.height : null);
+    const geo = geometry(desc, job.height > short ? job.height : null, { crop });
+    const upscaleMethod = job.upscaleMethod ?? "bicubic";
+    if (upscaleMethod !== "bicubic" && upscaleMethod !== "ai")
+      throw Error("Unknown upscale method.");
+    if (upscaleMethod === "ai" && !supportsSuperResolution(geo))
+      throw Error("AI detail requires landscape 720p or 1080p input and a 1440p or 4K output.");
     const outRate = mode === "interpolate" ? grid.rate * 2 : grid.rate;
     const adapter = await probe(geo.outW, geo.outH, outRate);
     let bytes = null,
@@ -234,8 +264,12 @@ async function render(job, run) {
       emit(id, "Model download");
       ({ bytes, sha256, calibration } = await loadModel(geo.canvasH, signal));
     }
+    const detail = upscaleMethod === "ai"
+      ? await loadSuperResolution(adapter, signal, (completed, total) =>
+          emit(id, "AI model download", { completed, total }))
+      : null;
     emit(id, "Warm-up");
-    renderer = await createRenderer(bytes, geo, adapter, desc.colorSpace);
+    renderer = await createRenderer(bytes, geo, adapter, desc.colorSpace, detail, signal);
     device = renderer.device;
     device.lost.then((info) =>
       run.controller.abort(
@@ -252,13 +286,16 @@ async function render(job, run) {
     signal.throwIfAborted();
     // `filters: "off"` renders without cleanup or finishing, for parity qualification;
     // an object of strengths (0–100) overrides the per-video tuning.
-    const filters =
+    const tuned =
       job.filters === "off"
         ? { ...NO_FILTERS, measured: null }
         : job.filters && typeof job.filters === "object"
           ? { ...NO_FILTERS, ...pickStrengths(job.filters), measured: null }
-          : await analyse(video, times, width, height, grid.rate, geo.scale, signal);
-    renderer.configure(filters);
+          : await analyse(video, times, width, height, grid.rate, geo.scale, signal, area);
+    // "cinematic" adds the film-look grade (tune.mjs GRADE) to every exported frame.
+    const style = job.style === "cinematic" ? "cinematic" : "standard";
+    const filters = detail ? { ...tuned, detail: 0, sharpen: 0, dehalo: 0, antialias: 0 } : tuned;
+    renderer.configure(filters, style);
     const dir = await directory();
     const handle = await dir.getFileHandle(id, { create: true });
     writable = await handle.createWritable();
@@ -298,8 +335,9 @@ async function render(job, run) {
     // How many grid slots show each source frame (0: dropped, 2+: repeated).
     const uses = new Int32Array(times.length);
     for (const i of slots) uses[i]++;
-    const origin = Math.max(0, grid.start - start);
-    let cuts = [];
+    const origin = Math.max(0, grid.start - base);
+    let cuts = [],
+      unmatched = [];
     async function encode(frame) {
       const sample = new VideoSample(frame);
       try {
@@ -333,7 +371,7 @@ async function render(job, run) {
         index = -1;
       const pace = new Throughput();
       emit(id, "Rendering", { completed, total, eta: null });
-      for await (const sample of new VideoSampleSink(video).samples()) {
+      for await (const sample of new VideoSampleSink(video).samples(...window)) {
         const begun = performance.now();
         index++;
         let ingested = false;
@@ -418,7 +456,7 @@ async function render(job, run) {
       await queued;
       if (index + 1 !== times.length)
         throw Error("The decoder dropped a source frame.");
-      if (mode !== "filter") ({ cuts } = await renderer.cuts(seen - 1));
+      if (mode !== "filter") ({ cuts, unmatched } = await renderer.cuts(seen - 1));
       if (mode === "interpolate")
         for (let r = 0; r < uses[previous]; r++) {
           await writeFrame(left, left);
@@ -429,10 +467,12 @@ async function render(job, run) {
       for (const frame of await renderer.drain()) await encode(frame);
       source.close();
     }
-    const [, ...counts] = await Promise.all([
+    const [, ...spans] = await Promise.all([
       videoLoop(),
       ...tracks.map(({ track, source: s, copy }) =>
-        (copy ? copyAudio : convertAudio)(track, s, start, signal),
+        copy
+          ? copyAudio(track, s, base, signal, audioEnd)
+          : convertAudio(track, s, base, signal, audioEnd, trimmed),
       ),
     ]);
     emit(id, "Finalizing", { completed, total });
@@ -463,8 +503,8 @@ async function render(job, run) {
       // dropped by players) and ends padded to a whole AAC frame.
       const slack = 1 / outRate;
       const priming = tracks[i].copy ? 0 : 0.05;
-      const first = [await track.getFirstTimestamp(), (await audio[i].getFirstTimestamp()) - start];
-      const end = [await track.computeDuration(), (await audio[i].computeDuration()) - start];
+      const first = [await track.getFirstTimestamp(), spans[i].first ?? 0];
+      const end = [await track.computeDuration(), spans[i].end ?? 0];
       if (
         (await track.getCodec()) !== "aac" ||
         first[0] - first[1] > slack ||
@@ -472,7 +512,7 @@ async function render(job, run) {
         end[1] - end[0] > slack ||
         end[0] - end[1] > slack + priming ||
         (tracks[i].copy &&
-          (await timestamps(track, counts[i], signal)).length !== counts[i])
+          (await timestamps(track, spans[i].count, signal)).length !== spans[i].count)
       )
         throw Error(
           `AAC verification failed (track ${i + 1}: start ${first.map((t) => t.toFixed(3)).join(" vs ")}, end ${end.map((t) => t.toFixed(3)).join(" vs ")}).`,
@@ -485,8 +525,13 @@ async function render(job, run) {
       total,
       sha256,
       parityMAE,
+      upscaleMethod,
+      ...(detail && { superResolutionSha256: renderer.superResolutionSha256 }),
       cuts,
+      // per source pair: fraction of blocks with no nearby match (cut-test diagnostics)
+      unmatched: unmatched.map((v) => Math.round(v * 1000) / 1000),
       filters,
+      style,
       source: {
         container: desc.container,
         codec: desc.codec,
@@ -498,6 +543,9 @@ async function render(job, run) {
         mode,
         width: geo.outW,
         height: geo.outH,
+        processed: { width: geo.procW, height: geo.procH, downscaled: geo.downscaled },
+        crop: crop ? area : null,
+        trim,
       },
     };
   } finally {

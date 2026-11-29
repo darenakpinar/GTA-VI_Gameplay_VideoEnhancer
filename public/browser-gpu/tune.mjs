@@ -143,7 +143,7 @@ export const NO_FILTERS = Object.freeze({
 // sharpen / detail: unsharp masking of luma at one and four source pixels after resizing.
 // dehalo: limits how far sharpening may overshoot the local range.
 // antialias: blends strong edges along their own direction.
-export function filterParams(strengths) {
+export function filterParams(strengths, style = "standard") {
   const s = (key) => clamp01((strengths?.[key] ?? 0) / 100);
   const c = s("compression"), n = s("noise"), e = s("dehalo");
   return {
@@ -158,5 +158,54 @@ export function filterParams(strengths) {
     detail: 0.8 * s("detail"),
     margin: e > 0 ? 32 * (1 - e) ** 2 : 1e6,
     antialias: s("antialias"),
+    grade: style === "cinematic" ? 1 : 0,
   };
+}
+
+// Cinematic style: a film-look grade on the export. Luma gets an S-curve around mid-grey
+// with lifted blacks and rolled-off highlights; chroma gets a small saturation lift and
+// split toning (teal shadows, warm highlights). Luma is normalised 0–1; chroma shifts are
+// code values on the 0–255 scale. gpu.mjs builds its shader from these numbers.
+export const GRADE = {
+  // Shadows about 5 code values deeper, mid-grey within 1, highlights up to 10 brighter,
+  // black lifted 4 and white rolled off 3 (on a 219-value range).
+  pivot: 0.45,
+  contrast: 1.3,
+  lift: 0.02,
+  rolloff: 0.015,
+  saturation: 0.08,
+  // Saturation boost fades out between these chroma magnitudes (code values).
+  saturated: [20, 60],
+  // Shadow and highlight weights: 1 − smoothstep(shadows), smoothstep(highlights).
+  shadows: [0, 0.45],
+  highlights: [0.5, 0.95],
+  teal: [4, -3],
+  warm: [-4, 5],
+};
+
+// S-curve with s(0) = 0, s(pivot) = pivot, s(1) = 1, then lift and roll-off, blended by g.
+export function gradeLuma(t, g = 1) {
+  const { pivot: p, contrast: c, lift, rolloff } = GRADE;
+  const x = clamp01(t);
+  const curve = x < p ? p * (x / p) ** c : 1 - (1 - p) * ((1 - x) / (1 - p)) ** c;
+  return t + g * (lift + (1 - lift - rolloff) * curve - t);
+}
+
+const smoothstep = (a, b, x) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+// u, v: chroma code values (128 neutral); t: normalised luma at that sample.
+export function gradeChroma(u, v, t, g = 1) {
+  const du = u - 128,
+    dv = v - 128;
+  const boost =
+    1 + g * GRADE.saturation * (1 - smoothstep(GRADE.saturated[0], GRADE.saturated[1], Math.hypot(du, dv)));
+  const shadow = 1 - smoothstep(GRADE.shadows[0], GRADE.shadows[1], t);
+  const highlight = smoothstep(GRADE.highlights[0], GRADE.highlights[1], t);
+  return [
+    128 + du * boost + g * (GRADE.teal[0] * shadow + GRADE.warm[0] * highlight),
+    128 + dv * boost + g * (GRADE.teal[1] * shadow + GRADE.warm[1] * highlight),
+  ];
 }

@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from "react";
 import { FileVideo, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { UPLOAD_LIMITS } from "@/lib/config/limits";
+import { FREE_CLIP_SECONDS, UPLOAD_LIMITS } from "@/lib/config/limits";
 import { API_BASE_URL } from "@/lib/config/site";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -12,7 +12,7 @@ const ACCEPT = [...UPLOAD_LIMITS.mimeTypes, ...UPLOAD_LIMITS.extensions].join(",
 
 export const LIMIT_SUMMARY = [
   "MP4 · MOV · MKV · WebM",
-  `Up to ${UPLOAD_LIMITS.maxDurationSeconds} seconds`,
+  `Free clips up to ${FREE_CLIP_SECONDS} seconds`,
   `Up to ${formatBytes(UPLOAD_LIMITS.maxFileSizeBytes)}`,
   `Up to ${UPLOAD_LIMITS.maxLongEdge} × ${UPLOAD_LIMITS.maxShortEdge}`,
 ] as const;
@@ -56,7 +56,16 @@ export function FilePickerButton({
   );
 }
 
-export function UploadDropzone({ onSelect, gameplay = false }: { onSelect: (file: File) => void; gameplay?: boolean }) {
+export function UploadDropzone({
+  onSelect,
+  gameplay = false,
+  trimming = false,
+}: {
+  onSelect: (file: File) => void;
+  gameplay?: boolean;
+  /** Longer clips are trimmed in Studio (local GPU rendering). */
+  trimming?: boolean;
+}) {
   // Counted rather than boolean: dragenter/leave also fire for child elements.
   const [dragDepth, setDragDepth] = useState(0);
   const [ignoredExtra, setIgnoredExtra] = useState(false);
@@ -111,7 +120,12 @@ export function UploadDropzone({ onSelect, gameplay = false }: { onSelect: (file
       </FilePickerButton>
 
       <ul aria-label="Input limits" className="mt-8 flex flex-wrap justify-center gap-2">
-        {(gameplay ? LIMIT_SUMMARY.slice(0, 3) : LIMIT_SUMMARY).map((limit) => (
+        {(gameplay
+          ? LIMIT_SUMMARY.slice(0, 3).map((limit, index) =>
+              index === 1 && trimming ? `${UPLOAD_LIMITS.maxDurationSeconds} s per render · trim longer clips` : limit,
+            )
+          : LIMIT_SUMMARY
+        ).map((limit) => (
           <li
             key={limit}
             className={cn("rounded-full border border-border bg-card px-3 py-1 font-mono text-[0.7rem]", gameplay ? "text-muted-foreground" : "text-muted-foreground")}

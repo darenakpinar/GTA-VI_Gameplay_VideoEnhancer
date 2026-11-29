@@ -98,7 +98,7 @@ def levels(source, result, height):
     return {plane: means[1][plane] - means[0][plane] for plane in "yuv"}
 
 
-def colour(source, result, height, filtered=False):
+def colour(source, result, height, filtered=False, graded=False):
     after, before = video_stream(result), video_stream(source)
     tags = {key: after.get(key, "unknown") for key in EXPECTED_TAGS}
     # Exports keep the source's tagged colour description; untagged HD sources mean BT.709.
@@ -109,9 +109,11 @@ def colour(source, result, height, filtered=False):
     shift = levels(source, result, height)
     floor = MIN_PSNR_FILTERED if filtered else MIN_PSNR if height == int(before["height"]) else MIN_PSNR_UPSCALED
     problems = [f"{key}={tags[key]} (expected {value})" for key, value in expected.items() if tags[key] != value]
-    problems += [f"PSNR {plane}={psnr[plane]:.1f} dB < {minimum}" for plane, minimum in floor.items() if psnr[plane] < minimum]
-    problems += [f"mean {plane} shifted {value:+.2f}" for plane, value in shift.items() if abs(value) > MAX_LEVEL_SHIFT]
-    return dict(tags=tags, psnr=psnr, ssim=ssim, level_shift=shift, filtered=filtered, passed=not problems,
+    # The cinematic grade changes levels and colour on purpose: keep only the tag checks.
+    if not graded:
+        problems += [f"PSNR {plane}={psnr[plane]:.1f} dB < {minimum}" for plane, minimum in floor.items() if psnr[plane] < minimum]
+        problems += [f"mean {plane} shifted {value:+.2f}" for plane, value in shift.items() if abs(value) > MAX_LEVEL_SHIFT]
+    return dict(tags=tags, psnr=psnr, ssim=ssim, level_shift=shift, filtered=filtered, graded=graded, passed=not problems,
                 problems=problems)
 
 
@@ -146,7 +148,8 @@ def attempt(row, source, target, effort, dest, change=None, eta_at=0.5, check_co
                    gpu=raw.get("device") or raw.get("architecture"), filters=last.get("filters"))
         if check_colour:
             strengths = {k: v for k, v in (last.get("filters") or {}).items() if k != "measured"}
-            row["colour"] = colour(source, dest, target, filtered=any(strengths.values()))
+            row["colour"] = colour(source, dest, target, filtered=any(strengths.values()),
+                                   graded=last.get("style") == "cinematic")
             if not row["colour"]["passed"]:
                 row.update(passed=False, error="; ".join(row["colour"]["problems"]))
     except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as exc:

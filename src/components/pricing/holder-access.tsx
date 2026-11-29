@@ -50,9 +50,9 @@ function HolderConnection({ preview }: { preview: boolean }) {
   if (!policy.enabled) {
     return (
       <div className="mt-5 space-y-3">
-        <StatusPill tone="blue">Coming soon</StatusPill>
+        <StatusPill tone="neutral">Holder verification offline</StatusPill>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Longer exports open after the FORGE token launches. You can export clips up to {FREE_CLIP_SECONDS} seconds for free today.
+          You can export clips up to {FREE_CLIP_SECONDS} seconds for free today.
         </p>
       </div>
     );
@@ -79,6 +79,7 @@ function HolderConnection({ preview }: { preview: boolean }) {
 
   return (
     <div className="mt-5 flex flex-col items-start gap-3">
+      {!preview && <StatusPill tone="green" dot>Holder verification active</StatusPill>}
       {preview && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <StatusPill tone="blue">Wallet preview</StatusPill>
@@ -97,7 +98,7 @@ function HolderConnection({ preview }: { preview: boolean }) {
               </div>
             ))}
           </dl>
-          <p className="text-xs text-muted-foreground">Cloud credit allowance will be set at launch.</p>
+
         </>
       )}
       <dl className="w-full divide-y divide-border rounded-xl border border-border bg-background px-3.5 text-sm">

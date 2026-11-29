@@ -1,123 +1,83 @@
 "use client";
 
-import Image from "next/image";
+import Link from "next/link";
 import { useState } from "react";
-import { ArrowRight, ChevronDown, Clock3, Coins, SlidersHorizontal } from "lucide-react";
-import { CALCULATOR_OPTIONS, estimateClip } from "@/features/pricing/calculator";
-import { FREE_CLIP_SECONDS, UPLOAD_LIMITS } from "@/lib/config/limits";
+import { ArrowRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useProcessingModes } from "@/features/enhancement/use-processing-modes";
+import { CLOUD_HOLDER_VALUE_EUR, CLOUD_PRICING_MAX_SECONDS, LOCAL_HOLDER_VALUE_EUR, LOCAL_PRICING_MAX_SECONDS, estimateClip } from "@/features/pricing/calculator";
+import { FREE_CLIP_SECONDS } from "@/lib/config/limits";
+import { useTokenAddress } from "@/components/token/token-contract";
+import { CLOUD_RENDERING_ENABLED } from "@/lib/config/site";
 
-const control = "mt-2 h-11 w-full rounded-lg border border-input bg-background px-3 text-base text-foreground";
-const label = "block min-w-0 text-sm font-medium text-foreground";
-const numberFormat = new Intl.NumberFormat("en", { maximumSignificantDigits: 9 });
-
-function processingTime(seconds: number) {
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return minutes ? `${numberFormat.format(minutes)} min${rest ? ` ${rest} sec` : ""}` : `${rest} sec`;
-}
-
-function AssumptionInput({ name, value, onChange }: { name: string; value: string; onChange: (value: string) => void }) {
-  return (
-    <label className={label}>{name}
-      <input type="number" min="0" step="any" inputMode="decimal" value={value} onChange={e => onChange(e.target.value)} className={control} />
-    </label>
-  );
-}
+const control = "mt-2 h-11 w-full rounded-lg border border-input bg-background px-3";
+const localEnabled = process.env.NEXT_PUBLIC_BROWSER_GPU === "1";
 
 export function ClipCalculator() {
-  const [optionIndex, setOption] = useState(0);
-  const [exampleIndex, setExample] = useState(0);
-  const [minutes, setMinutes] = useState("0");
-  const [seconds, setSeconds] = useState("30");
-  const [overrides, setOverrides] = useState<Record<string, { rate: string; speed: string }>>({});
-  const option = CALCULATOR_OPTIONS[optionIndex];
-  const example = option.examples[exampleIndex];
-  const key = `${optionIndex}-${exampleIndex}`;
-  const assumptions = overrides[key] ?? { rate: String(example.tokensPerSecond), speed: String(example.processingFps) };
-  const { rate, speed } = assumptions;
-  const duration = Number(minutes) * 60 + Number(seconds);
-  const durationValid = Number.isSafeInteger(Number(minutes)) && Number(minutes) >= 0
-    && Number(seconds) >= 0 && Number(seconds) < 60 && duration > 0;
-  const estimate = durationValid && rate !== "" && speed !== ""
-    ? estimateClip(duration, example.outputFps, Number(speed), Number(rate)) : null;
-
-  function editAssumption(field: "rate" | "speed", value: string) {
-    setOverrides(prev => ({ ...prev, [key]: { ...assumptions, [field]: value } }));
-  }
+  const [preferCloud, setPreferCloud] = useState(!localEnabled);
+  const [output, setOutput] = useState("original");
+  const [seconds, setSeconds] = useState(String(FREE_CLIP_SECONDS));
+  const modes = useProcessingModes();
+  const tokenAddress = useTokenAddress();
+  const cloud = modes?.find((mode) => mode.id === "gameplay");
+  const destination = preferCloud ? "cloud" : "local";
+  const maxDuration = destination === "local" ? LOCAL_PRICING_MAX_SECONDS : CLOUD_PRICING_MAX_SECONDS;
+  const estimate = estimateClip(Number(seconds), destination);
+  const cloudReady = cloud?.available === true && cloud.qualifiedInputs?.some(({ height, targetHeight, upscaleFactor }) =>
+    output === "original" ? (targetHeight ?? height * upscaleFactor) === height
+      : (targetHeight ?? height * upscaleFactor) === Number(output));
+  const holderValue = destination === "local" ? LOCAL_HOLDER_VALUE_EUR : CLOUD_HOLDER_VALUE_EUR;
+  const available = destination === "cloud" ? CLOUD_RENDERING_ENABLED && cloudReady && !estimate?.requiresHolder : localEnabled && !estimate?.requiresHolder;
+  const href = `/studio?render=${destination}&output=${output}#gameplay-workspace`;
 
   return (
-    <section id="calculator" aria-labelledby="calculator-title" className="container-page pb-12 scroll-mt-20">
-      <header className="mb-6">
-        <h2 id="calculator-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">Enhancement calculator</h2>
-        <p className="mt-2 max-w-2xl text-muted-foreground">Choose an export to estimate processing time and FORGE cost using editable example rates.</p>
-      </header>
-      <div className="surface grid overflow-hidden lg:grid-cols-[1.15fr_1fr]">
-        <div className="space-y-6 p-5 sm:p-7">
-          <div className="grid gap-4 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-            <div>
-              <label htmlFor="calc-enhancement" className={label}>Enhancement</label>
-              <select id="calc-enhancement" className={control} value={optionIndex} onChange={e => { setOption(Number(e.target.value)); setExample(0); }}>
-                {CALCULATOR_OPTIONS.map((item, i) => <option key={item.name} value={i}>{item.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="calc-profile" className={label}>Export profile</label>
-              <select id="calc-profile" className={control} value={exampleIndex} disabled={option.examples.length === 1} onChange={e => setExample(Number(e.target.value))}>
-                {option.examples.map((item, i) => <option key={item.output} value={i}>{item.source} → {item.output}</option>)}
-              </select>
-            </div>
-          </div>
-          <fieldset>
-            <legend className={label}>Source duration</legend>
-            <div className="mt-2 flex flex-wrap items-center gap-3">
-              <label className="flex h-11 items-center gap-2 rounded-lg border border-input bg-background px-3">
-                <input className="w-16 text-base" aria-label="Source minutes" type="number" min="0" step="1" value={minutes} onChange={e => setMinutes(e.target.value)} />
-                <span className="text-sm text-muted-foreground">min</span>
-              </label>
-              <label className="flex h-11 items-center gap-2 rounded-lg border border-input bg-background px-3">
-                <input className="w-16 text-base" aria-label="Source seconds" type="number" min="0" max="59.999" step="any" value={seconds} onChange={e => setSeconds(e.target.value)} />
-                <span className="text-sm text-muted-foreground">sec</span>
-              </label>
-            </div>
-            {!durationValid && <p className="mt-2 text-sm text-warning">Enter a positive duration with whole minutes and seconds below 60.</p>}
-            {durationValid && duration > UPLOAD_LIMITS.maxDurationSeconds && <p className="mt-2 text-sm text-muted-foreground">Planning estimate for the full duration. Studio currently accepts up to {UPLOAD_LIMITS.maxDurationSeconds} seconds per clip.</p>}
-          </fieldset>
-          <details className="group border-t border-border pt-4">
-            <summary className="flex cursor-pointer items-center gap-2 rounded text-sm font-medium text-primary">
-              <SlidersHorizontal aria-hidden className="size-4" /> Edit example rates
-              <ChevronDown aria-hidden className="ml-auto size-4 transition-transform group-open:rotate-180" />
-            </summary>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <AssumptionInput name="FORGE per source second" value={rate} onChange={v => editAssumption("rate", v)} />
-              <AssumptionInput name="Output frames processed per second" value={speed} onChange={v => editAssumption("speed", v)} />
-            </div>
-            <p className="mt-3 text-sm text-muted-foreground">Replace the example speed with measured worker throughput to refine the time estimate.</p>
-          </details>
+    <section id="calculator" aria-labelledby="calculator-title" className="container-page scroll-mt-20 pb-12">
+      <h2 id="calculator-title" className="mb-6 text-2xl font-semibold tracking-tight sm:text-3xl">Enhancement calculator</h2>
+      <div className="surface grid gap-6 p-5 sm:p-7 lg:grid-cols-2">
+        <div className="grid content-start gap-4 sm:grid-cols-2">
+          <label className="text-sm font-medium">Render on
+            <select className={control} value={destination} onChange={(event) => {
+              const cloudSelected = event.target.value === "cloud";
+              setPreferCloud(cloudSelected);
+              setSeconds(String(cloudSelected ? CLOUD_PRICING_MAX_SECONDS : FREE_CLIP_SECONDS));
+              if (cloudSelected) setOutput("2160");
+            }}>
+              <option value="local" disabled={!localEnabled}>Your GPU</option>
+              <option value="cloud">FORGE Cloud</option>
+            </select>
+          </label>
+          <label className="text-sm font-medium">Output resolution
+            <select className={control} value={output} onChange={(event) => setOutput(event.target.value)}>
+              <option value="original">Original resolution</option>
+              <option value="1440">1440p</option>
+              <option value="2160">4K</option>
+            </select>
+          </label>
+          <label className="text-sm font-medium">Clip duration (seconds)
+            <input className={control} type="number" min="0" max={maxDuration}
+              step="any" inputMode="decimal" value={seconds} onChange={(event) => setSeconds(event.target.value)} />
+          </label>
         </div>
-        <div className="min-w-0 border-t border-border bg-background lg:border-t-0 lg:border-l">
-          <div className="relative isolate overflow-hidden px-6 py-5 sm:px-7">
-            <Image src="/gameplay/coastal-bend.webp" fill sizes="(min-width: 1024px) 500px, 100vw" alt="" className="-z-20 object-cover object-center" />
-            <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-r from-[#140e21]/95 via-[#21132b]/80 to-[#21132b]/40" />
-            <p className="font-mono text-xs tracking-widest text-purple-200 uppercase">Output profile</p>
-            <p className="mt-2 flex items-center gap-3 text-2xl font-semibold text-white">{example.source}<ArrowRight aria-hidden className="size-5 text-primary" />{example.output}</p>
+        <div className="rounded-xl border border-border bg-background p-5">
+          <div aria-live="polite" className="space-y-2">
+            {!estimate ? <p>Enter a duration above zero and up to {maxDuration} seconds.</p> : (
+              <>
+                <p className="text-2xl font-semibold text-primary">{estimate.requiresHolder ? `€${holderValue.toFixed(2)} worth of FORGE` : "Free"}</p>
+                {destination === "local" ? (
+                  <p className="text-sm text-muted-foreground">Clips up to 10 seconds are free. Longer clips require €4.99 worth of FORGE in your wallet.</p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Cloud jobs wait for a qualified GPU worker. The holder requirement is based on the value of your FORGE balance in euros.</p>
+                )}
+                {estimate.requiresHolder && (
+                  <p className="text-sm font-medium">{tokenAddress ? "Live FORGE pricing is pending." : "The token equivalent will be available once FORGE has a live price."} Your tokens stay in your wallet. {destination === "cloud" && "Each verified wallet gets 300 seconds of holder cloud exports per week, resetting Mondays at 00:00 UTC."}</p>
+                )}
+                {!available && <p className="text-sm text-muted-foreground">{destination === "cloud" ? (estimate.requiresHolder ? "Five-minute holder exports are pending." : "This cloud output is currently unavailable.") : (estimate.requiresHolder ? "Longer browser GPU exports are pending." : "Browser GPU rendering is unavailable in this build.")}</p>}
+              </>
+            )}
           </div>
-          <div className="p-6 sm:p-7">
-            <dl aria-live="polite" aria-atomic="true" className="grid grid-cols-1 gap-5 min-[430px]:grid-cols-2">
-              <div>
-                <dt className="flex items-center gap-2 text-sm text-muted-foreground"><Clock3 aria-hidden className="size-4" />Processing time</dt>
-                <dd className="mt-1 break-words text-2xl font-semibold tabular-nums">{estimate ? processingTime(estimate.processingSeconds) : "—"}</dd>
-                <dd className="mt-1 text-xs text-muted-foreground">At {speed || "—"} output frames/sec</dd>
-              </div>
-              <div>
-                <dt className="flex items-center gap-2 text-sm text-muted-foreground"><Coins aria-hidden className="size-4" />Example token cost</dt>
-                <dd className="mt-1 break-words text-2xl font-semibold text-primary tabular-nums">{estimate ? numberFormat.format(estimate.tokens) : "—"} <span className="text-sm">FORGE</span></dd>
-                <dd className="mt-1 text-xs text-muted-foreground">{durationValid && duration <= FREE_CLIP_SECONDS ? "Free clip" : `At ${rate || "—"} FORGE/source sec`}</dd>
-              </div>
-            </dl>
-            {durationValid && !estimate && <p role="status" className="mt-3 text-sm text-warning">Use a nonnegative token rate and a positive processing speed within the calculator’s numeric range.</p>}
-            <p className="mt-5 border-t border-border pt-4 text-sm leading-relaxed">{option.status}</p>
-            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Estimates exclude queue and upload time. Live holder access checks your wallet balance without spending tokens.</p>
-          </div>
+          {estimate && available && (
+            <Button asChild className="mt-5"><Link href={href}>Open Studio <ArrowRight /></Link></Button>
+          )}
         </div>
       </div>
     </section>

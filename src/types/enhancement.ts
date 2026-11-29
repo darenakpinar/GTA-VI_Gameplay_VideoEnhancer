@@ -33,6 +33,24 @@ export interface VideoMetadata {
   audioCodecs?: string[];
   /** Whether this browser can render the clip locally, and why not. */
   local?: { path: "local" | "cloud" | "none"; reasons: string[] };
+  /** Frame size as stored, before rotation (crop rectangles use these pixels). */
+  coded?: { width: number; height: number };
+  /** The picture inside uniform black bars, in coded pixels; null when there are none. */
+  bars?: CropRect | null;
+}
+
+/** A rectangle of the coded frame, in whole even pixels. */
+export interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Part of a clip, in seconds from its first frame. */
+export interface TrimRange {
+  start: number;
+  end: number;
 }
 
 export type EnhancementPresetId = "balanced" | "detail" | "denoise";
@@ -47,12 +65,15 @@ export interface EnhancementPreset {
 
 export type ScaleFactor = 1 | 2;
 export type GameplayTargetHeight = 1440 | 2160;
+export type RenderStyle = "standard" | "cinematic";
 export type StudioMode = "standard" | "gameplay";
 
 export interface EnhancementSettings {
   preset: EnhancementPresetId;
   scale: ScaleFactor;
   targetHeight?: GameplayTargetHeight;
+  /** Look of a GPU (browser) render: "cinematic" adds a film-look colour grade. */
+  style?: RenderStyle;
   /** Older saved settings implicitly use Standard Enhancement. */
   mode?: StudioMode;
 }
