@@ -163,6 +163,7 @@ Frontend (`.env.local`):
 | --- | --- |
 | `NEXT_PUBLIC_FORGE_API_URL` | Base URL of the API. Unset means demo mode. Public: compiled into the bundle |
 | `NEXT_PUBLIC_BROWSER_GPU` | `1` enables **Use my GPU** in Gameplay Studio (build time). Default `0` |
+| `NEXT_PUBLIC_CF_WEB_ANALYTICS_TOKEN` | Cloudflare Web Analytics site token for cookie-free page-view counts (build time). Unset loads no analytics |
 
 Backend (`backend/.env`, all prefixed `FORGE_`). The full list with comments is
 in [`backend/.env.example`](backend/.env.example); the ones you are most likely

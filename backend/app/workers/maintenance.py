@@ -70,6 +70,7 @@ def cleanup(runtime: Runtime) -> None:
         runtime.storage,
         work_dir=runtime.settings.work_dir,
         metadata_retention=timedelta(days=runtime.settings.metadata_retention_days),
+        wallet_retention=timedelta(days=runtime.settings.wallet_event_retention_days),
     )
 
 

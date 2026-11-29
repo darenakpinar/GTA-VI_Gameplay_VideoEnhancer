@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     asset_retention_hours: int = 24
     # Job and asset rows (metadata only) are kept this long after the files go.
     metadata_retention_days: int = 30
+    # Wallet connection and verification records are kept this long.
+    wallet_event_retention_days: int = Field(default=365, gt=0)
 
     @model_validator(mode="after")
     def _check_production(self) -> Settings:

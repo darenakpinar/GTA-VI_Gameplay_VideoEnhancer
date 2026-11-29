@@ -7,6 +7,12 @@ export const SITE = {
     "FORGE is building ClipRescue, an AI video-enhancement platform for upscaling, restoring and cleaning up footage.",
 } as const;
 
+// Cloudflare Web Analytics site token (cookie-free page-view counting). Unset: no beacon loads.
+const analyticsToken = process.env.NEXT_PUBLIC_CF_WEB_ANALYTICS_TOKEN?.trim();
+export const CF_WEB_ANALYTICS_TOKEN = analyticsToken && /^[0-9a-f]{32}$/i.test(analyticsToken)
+  ? analyticsToken
+  : null;
+
 export interface NavItem {
   label: string;
   href: string;

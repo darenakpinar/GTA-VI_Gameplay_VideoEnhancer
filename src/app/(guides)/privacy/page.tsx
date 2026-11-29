@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { GuideSection, ProductGuide } from "@/components/layout/product-guide";
-import { API_BASE_URL } from "@/lib/config/site";
+import { API_BASE_URL, CF_WEB_ANALYTICS_TOKEN } from "@/lib/config/site";
+
+// Matches the backend default, FORGE_WALLET_EVENT_RETENTION_DAYS.
+const WALLET_RECORD_DAYS = 365;
 
 export const metadata: Metadata = { title: "Privacy", description: "How ClipRescue handles previews, uploads, job history, and file removal." };
 
@@ -19,6 +22,7 @@ export default function PrivacyPage() {
         </GuideSection>
         <GuideSection title="Wallet verification for longer clips">
           <p>When you choose holder access, the API uses your public wallet address and a signed message to verify ownership. It checks the FORGE balance through the configured blockchain provider and links the verified address to your browser session for up to 15 minutes. Free clips do not require a wallet.</p>
+          <p>To count holders over time, FORGE records your public wallet address, the network, and the time when you connect a wallet and again when verification succeeds. These records do not include your IP address, browser details, or a link to your session or videos, and they are deleted after {WALLET_RECORD_DAYS} days.</p>
         </GuideSection>
         <GuideSection title="Retention and removal">
           <p>The default media retention period is 24 hours. Your deployment can use a different period, so check the expiry shown for your result. Job history can remain after the video expires.</p>
@@ -32,6 +36,11 @@ export default function PrivacyPage() {
           <p>Open the Dashboard and remove a finished run, or choose Clear finished to remove completed entries together. Your original file stays on your device.</p>
         </GuideSection>
       </>}
+      {CF_WEB_ANALYTICS_TOKEN && (
+        <GuideSection title="Visitor statistics">
+          <p>FORGE counts page views with Cloudflare Web Analytics. It sets no cookies and does not track you across sites. Cloudflare reports aggregate figures such as pages viewed, referring sites, country, and browser type.</p>
+        </GuideSection>
+      )}
     </ProductGuide>
   );
 }

@@ -19,7 +19,10 @@ from app.db.models import EnhancementJob, JobEvent, MediaAsset, Owner
 from app.db.session import build_engine
 
 BACKEND = Path(__file__).resolve().parents[1]
-TABLES = {"owners", "guest_sessions", "media_assets", "enhancement_jobs", "job_events", "job_request_aliases"}
+TABLES = {
+    "owners", "guest_sessions", "media_assets", "enhancement_jobs", "job_events", "job_request_aliases",
+    "wallet_connections",
+}
 
 
 def _config(url: str) -> Config:
