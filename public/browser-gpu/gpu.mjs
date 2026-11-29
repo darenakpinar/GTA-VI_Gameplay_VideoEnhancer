@@ -1,5 +1,6 @@
+import { createSuperResolution } from "./super-resolution.mjs";
 import * as ort from "./vendor/ort.webgpu.min.mjs";
-import { filterParams, NO_FILTERS } from "./tune.mjs";
+import { filterParams, GRADE, NO_FILTERS } from "./tune.mjs";
 import { RAW_FORMATS } from "./source.mjs";
 
 ort.env.wasm.numThreads = 1;
@@ -142,34 +143,78 @@ export function rgbaLuma(rgba, out) {
 
 // Uniform layout shared by the filter shaders; see filterParams() in tune.mjs.
 const FILTER_KEYS = ["alpha", "beta", "tc", "spatial", "chroma", "blend", "motion",
-  "sharpen", "detail", "margin", "antialias"];
-const FILTERS = `struct Filters { ${FILTER_KEYS.map((k) => `${k}:f32`).join(", ")}, pad:f32 }`;
+  "sharpen", "detail", "margin", "antialias", "grade"];
+const FILTERS = `struct Filters { ${FILTER_KEYS.map((k) => `${k}:f32`).join(", ")} }`;
+const f32 = (v) => (Number.isInteger(v) ? `${v}.0` : String(v));
+// Cinematic grade (tune.mjs GRADE): luma S-curve and chroma split toning, blended by f.grade.
+const GRADE_WGSL = `
+    fn gradeY(t:f32)->f32 {
+      let x=clamp(t,0.0,1.0); let p=${f32(GRADE.pivot)}; let c=${f32(GRADE.contrast)};
+      var s=0.0;
+      if(x<p){s=p*pow(x/p,c);} else {s=1.0-(1.0-p)*pow((1.0-x)/(1.0-p),c);}
+      return t+f.grade*(${f32(GRADE.lift)}+${f32(1 - GRADE.lift - GRADE.rolloff)}*s-t);
+    }
+    fn gradeUV(uv:vec2f,t:f32)->vec2f {
+      let d=uv-128.0;
+      let boost=1.0+f.grade*${f32(GRADE.saturation)}*(1.0-smoothstep(${f32(GRADE.saturated[0])},${f32(GRADE.saturated[1])},length(d)));
+      let shadow=1.0-smoothstep(${f32(GRADE.shadows[0])},${f32(GRADE.shadows[1])},t);
+      let highlight=smoothstep(${f32(GRADE.highlights[0])},${f32(GRADE.highlights[1])},t);
+      return 128.0+d*boost+f.grade*(vec2f(${f32(GRADE.teal[0])},${f32(GRADE.teal[1])})*shadow+vec2f(${f32(GRADE.warm[0])},${f32(GRADE.warm[1])})*highlight);
+    }`;
 
 // geo: geometry() from source.mjs (coded source size, model canvas, transpose, output
 // size). bytes: the model, or null for filter-only rendering (no interpolation).
 // Each frame is read as raw NV12/I420 planes when the decoder exposes them, otherwise as
 // RGBA; the same clip can mix both (Chrome decodes seeks and playback differently).
-export async function createRenderer(bytes, geo, adapter, space) {
-  // Graph optimisation stays disabled: ORT's optimised graph and NHWC layout moved
-  // midpoint pixels past the parity tolerance on Metal. Keep the validated graph and
-  // NCHW layout.
-  const session = bytes && await ort.InferenceSession.create(bytes, {
+function gpuSession(bytes, superResolution = false, profile) {
+  // Keep the calibrated NCHW graph for RIFE. The separate SR graph has its own
+  // calibration and can use graph optimization with NHWC.
+  return ort.InferenceSession.create(bytes, {
     executionProviders: [
       {
         name: "webgpu",
-        preferredLayout: "NCHW",
+        preferredLayout: superResolution ? "NHWC" : "NCHW",
         enableMatmulFp32Accumulation: true,
       },
     ],
-    graphOptimizationLevel: "disabled",
+    graphOptimizationLevel: superResolution ? "all" : "disabled",
     preferredOutputLocation: "gpu-buffer",
+    ...(profile && { freeDimensionOverrides: { tile: profile.tile, batch: profile.batch } }),
     extra: {
       session: { disable_cpu_ep_fallback: "1" },
       // Same preference the probe used (getAdapter), read by the native WebGPU EP.
       "ep.webgpuexecutionprovider.powerPreference": "high-performance",
     },
   });
-  const device = session
+}
+
+export async function createRenderer(bytes, geo, adapter, space, detail, signal) {
+  const session = bytes && await gpuSession(bytes);
+  let srModel = detail;
+  let srSession;
+  const openSuperResolution = () => gpuSession(srModel.bytes, true, srModel.fp16 && srModel.manifest);
+  async function openFallback(error) {
+    signal.throwIfAborted();
+    if (!srModel.fallback) throw error;
+    console.warn("FP16 AI detail warm-up failed. Retrying in FP32.", error);
+    await srSession?.release();
+    srSession = null;
+    srModel = await srModel.fallback();
+    srSession = await openSuperResolution();
+  }
+  if (srModel) {
+    try {
+      try {
+        srSession = await openSuperResolution();
+      } catch (error) {
+        await openFallback(error);
+      }
+    } catch (error) {
+      await session?.release();
+      throw error;
+    }
+  }
+  const device = session || srSession
     ? await ort.env.webgpu.device
     : await adapter.requestDevice({
         requiredLimits: {
@@ -177,8 +222,9 @@ export async function createRenderer(bytes, geo, adapter, space) {
           maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
         },
       });
-  if (session && !sameAdapter(adapter, device)) {
-    await session.release();
+  if ((session || srSession) && !sameAdapter(adapter, device)) {
+    await session?.release();
+    await srSession?.release();
     throw Error(
       "The GPU runtime selected a different graphics adapter than the device check. Choose cloud rendering.",
     );
@@ -441,6 +487,9 @@ export async function createRenderer(bytes, geo, adapter, space) {
     @group(0) @binding(2) var<storage,read> flags:Flags;
     @group(0) @binding(3) var<storage,read_write> out:array<u32>;
     @group(0) @binding(4) var<storage,read_write> luma:array<f32>;
+    ${FILTERS}
+    @group(0) @binding(5) var<uniform> f:Filters;
+    ${GRADE_WGSL}
     ${readers("primary", "m")}
     ${readers("held", "h")}
     ${CUBIC}
@@ -474,6 +523,12 @@ export async function createRenderer(bytes, geo, adapter, space) {
       }} return s;`
       }
     }
+    // Normalised source luma under an export chroma sample (the centre of its 2×2 export
+    // pixels), read once at source resolution: the grade only needs its tone, not detail.
+    fn lumaAt(x:u32,y:u32)->f32 {
+      let s=(vec2f(f32(2u*x),f32(2u*y))+1.0)*${srcH}.0/${outH}.0-0.5;
+      return (Yc(i32(round(s.x)),i32(round(s.y)))-${lo}.0)/${yr}.0;
+    }
     fn pack(v:vec4f)->u32 {
       let b=vec4u(clamp(round(v),vec4f(0),vec4f(255)));
       return b.x|(b.y<<8u)|(b.z<<16u)|(b.w<<24u);
@@ -485,7 +540,11 @@ export async function createRenderer(bytes, geo, adapter, space) {
       }
       if(p.y<${th2}u && p.x<${chromaStride / 4}u){
         let x=4u*p.x;
-        let a=resizeUV(x,p.y); let b=resizeUV(x+1u,p.y); let c=resizeUV(x+2u,p.y); let d=resizeUV(x+3u,p.y);
+        var a=resizeUV(x,p.y); var b=resizeUV(x+1u,p.y); var c=resizeUV(x+2u,p.y); var d=resizeUV(x+3u,p.y);
+        if(f.grade>0.0){
+          a=gradeUV(a,lumaAt(x,p.y)); b=gradeUV(b,lumaAt(x+1u,p.y));
+          c=gradeUV(c,lumaAt(x+2u,p.y)); d=gradeUV(d,lumaAt(x+3u,p.y));
+        }
         let i=(p.y*${chromaStride}u+x)/4u;
         out[${layout[1].offset / 4}u+i]=pack(vec4f(a.x,b.x,c.x,d.x));
         out[${layout[2].offset / 4}u+i]=pack(vec4f(a.y,b.y,c.y,d.y));
@@ -531,6 +590,7 @@ export async function createRenderer(bytes, geo, adapter, space) {
     @group(0) @binding(0) var<storage,read> luma:array<f32>;
     @group(0) @binding(1) var<storage,read_write> out:array<u32>;
     @group(0) @binding(2) var<uniform> f:Filters;
+    ${GRADE_WGSL}
     fn L(x:i32,y:i32)->f32 {return luma[u32(clamp(y,0,${targetHeight - 1})*${lumaStride}+clamp(x,0,${targetWidth - 1}))];}
     fn B(p:vec2f)->f32 {
       let b=floor(p); let t=p-b; let x=i32(b.x); let y=i32(b.y);
@@ -567,7 +627,9 @@ export async function createRenderer(bytes, geo, adapter, space) {
         let h=c-blur;
         v+=f.sharpen*sign(h)*max(abs(h)-0.5,0.0);
       }
-      return clamp(v,lo-f.margin,hi+f.margin);
+      v=clamp(v,lo-f.margin,hi+f.margin);
+      if(f.grade>0.0){v=gradeY((v-${lo}.0)/${yr}.0)*${yr}.0+${lo}.0;}
+      return v;
     }
     fn pack(v:vec4f)->u32 {
       let b=vec4u(clamp(round(v),vec4f(0),vec4f(255)));
@@ -618,6 +680,7 @@ export async function createRenderer(bytes, geo, adapter, space) {
         flags,
         whole(packed),
         whole(luma),
+        uniforms,
       ]),
     ),
   );
@@ -671,26 +734,48 @@ export async function createRenderer(bytes, geo, adapter, space) {
     }
   }
   let filters = NO_FILTERS,
+    style = "standard",
     deblocking = false;
   const reads = { planes: 0, rgba: 0 };
-  function configure(strengths) {
-    const values = filterParams(strengths);
-    device.queue.writeBuffer(
-      params,
-      0,
-      new Float32Array([...FILTER_KEYS.map((k) => values[k]), 0]),
-    );
+  function configure(strengths, look = "standard") {
+    const values = filterParams(strengths, look);
+    device.queue.writeBuffer(params, 0, new Float32Array(FILTER_KEYS.map((k) => values[k])));
     filters = strengths;
+    style = look;
     deblocking = values.alpha > 0;
+  }
+  const prepareSuperResolution = () => createSuperResolution({
+    device, ort, session: srSession, model: srModel, geo, signal,
+    colour: { kr, kb, lo, yr, cr }, gradeCode: GRADE_WGSL, filtersCode: FILTERS,
+    uniforms: params, planes, flags: state, packed, outBytes, layout,
+  });
+  let sr;
+  if (srSession) {
+    try {
+      try {
+        sr = await prepareSuperResolution();
+      } catch (error) {
+        await openFallback(error);
+        sr = await prepareSuperResolution();
+      }
+    } catch (error) {
+      await Promise.allSettled([session?.release(), srSession?.release()]);
+      device.destroy();
+      throw error;
+    }
   }
   configure(NO_FILTERS);
   return {
     device,
+    superResolutionSha256: srModel?.manifest.sha256,
     tags,
     configure,
     reads,
     get filters() {
       return filters;
+    },
+    get style() {
+      return style;
     },
     async validate(reference) {
       const generate = await compute(`
@@ -748,6 +833,7 @@ export async function createRenderer(bytes, geo, adapter, space) {
       }
     },
     async infer(left) {
+      sr?.invalidate(2);
       await session.run(
         { left: tensors[left], right: tensors[1 - left] },
         { midpoint: tensors[2] },
@@ -761,6 +847,7 @@ export async function createRenderer(bytes, geo, adapter, space) {
     // temporal blend at a cut, and the midpoint draw reads it to hold the outgoing frame.
     // Everything stays on the GPU.
     async ingest(frame, slot, pair) {
+      sr?.invalidate(slot);
       host ??= new Uint8Array(uploadBytes);
       let kind = "RGBA";
       if (RAW_FORMATS.includes(frame.format))
@@ -802,21 +889,24 @@ export async function createRenderer(bytes, geo, adapter, space) {
     async frame(slot, out, timestamp, duration) {
       const target = ring[next];
       next = (next + 1) % ring.length;
+      if (sr) await sr.frame(slot, out);
       const encoder = device.createCommandEncoder();
-      dispatch(
-        encoder,
-        emit,
-        emitGroups[slot][out],
-        Math.ceil(lumaStride / 32),
-        Math.ceil(targetHeight / 8),
-      );
-      dispatch(
-        encoder,
-        finish,
-        finishGroup,
-        Math.ceil(lumaStride / 32),
-        Math.ceil(targetHeight / 8),
-      );
+      if (!sr) {
+        dispatch(
+          encoder,
+          emit,
+          emitGroups[slot][out],
+          Math.ceil(lumaStride / 32),
+          Math.ceil(targetHeight / 8),
+        );
+        dispatch(
+          encoder,
+          finish,
+          finishGroup,
+          Math.ceil(lumaStride / 32),
+          Math.ceil(targetHeight / 8),
+        );
+      }
       encoder.copyBufferToBuffer(packed, 0, target, 0, outBytes);
       device.queue.submit([encoder.finish()]);
       inFlight.push({
@@ -834,7 +924,8 @@ export async function createRenderer(bytes, geo, adapter, space) {
     },
     async close() {
       await Promise.allSettled(inFlight.map(({ mapped }) => mapped));
-      await session?.release();
+      await Promise.allSettled([session?.release(), srSession?.release()]);
+      sr?.close();
       for (const b of [...buffers, ...planes, ...ring, raw, scratch, luma, params, upload, packed, thumbs, state, log])
         b.destroy();
     },

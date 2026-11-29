@@ -1,3 +1,4 @@
+import { TOKEN_CONTRACT_URL } from "@/lib/config/site";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, Timer, Wallet } from "lucide-react";
@@ -30,6 +31,16 @@ export default function PricingPage() {
           <Wallet aria-hidden className="mb-6 size-6 text-primary" />
           <h2 className="text-2xl font-semibold">FORGE holder access</h2>
           <p className="mt-2 text-lg text-primary">Over {FREE_CLIP_SECONDS} seconds</p>
+          <div className="mt-5">
+            {TOKEN_CONTRACT_URL ? (
+              <Button asChild variant="outline"><a href={TOKEN_CONTRACT_URL} target="_blank" rel="noopener noreferrer">View token contract <ArrowRight /></a></Button>
+            ) : (
+              <>
+                <Button variant="outline" disabled>View token contract</Button>
+                <p className="mt-2 text-sm text-muted-foreground">The official contract link has yet to be published.</p>
+              </>
+            )}
+          </div>
           <PricingHolderAccess />
         </article>
       </section>

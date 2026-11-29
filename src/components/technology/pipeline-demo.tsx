@@ -88,7 +88,7 @@ const TARGETS: Record<Target, { icon: typeof Cpu; title: string; points: string[
       "Dedicated NVIDIA workers render the same pipeline",
       "Jobs queue, then appear in your Dashboard",
       "Works from any device, phones included",
-      "Longer clips for $FORGE holders at launch",
+      "Check Pricing for longer clip access",
     ],
   },
 };

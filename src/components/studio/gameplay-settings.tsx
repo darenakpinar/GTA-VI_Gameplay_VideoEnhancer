@@ -1,14 +1,19 @@
 "use client";
 
 import { useId } from "react";
-import { ArrowRight, AudioLines, Expand, Gauge, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, AudioLines, Clapperboard, Expand, Gauge, SlidersHorizontal } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { computeOutputDimensions } from "@/features/enhancement/presets";
 import { exportFrameRate } from "@/features/enhancement/local-render";
 import { canUpscaleLocally, supportsGameplayUpscaling, UPLOAD_LIMITS } from "@/lib/config/limits";
 import { formatResolution } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { EnhancementSettings, GameplayTargetHeight, VideoMetadata } from "@/types/enhancement";
+import type { EnhancementSettings, GameplayTargetHeight, RenderStyle, VideoMetadata } from "@/types/enhancement";
+
+const STYLES = [
+  { value: "standard", title: "Standard", detail: "Source colours" },
+  { value: "cinematic", title: "Cinematic", detail: "Film-look colour grade" },
+] as const;
 
 const OUTPUTS = [
   { height: 0, title: "Original", detail: "Keep source size" },
@@ -40,6 +45,7 @@ export function GameplaySettings({
   onChange,
   disabled,
   local = false,
+  onStyleChange,
 }: {
   input: VideoMetadata | null;
   settings: EnhancementSettings;
@@ -47,8 +53,12 @@ export function GameplaySettings({
   disabled: boolean;
   /** Rendering on this device: any clip can upscale, keeping its shape. */
   local?: boolean;
+  /** Style choice; shown only for local rendering. */
+  onStyleChange?: (style: RenderStyle) => void;
 }) {
   const resolutionLabel = useId();
+  const styleLabel = useId();
+  const style = settings.style ?? "standard";
   const width = input?.width ?? 1280;
   const height = input?.height ?? 720;
   const output = computeOutputDimensions(width, height, settings.scale, settings.targetHeight);
@@ -73,6 +83,42 @@ export function GameplaySettings({
           <span className="shrink-0 font-mono text-xs text-primary">{exportFrameRate(rate).label}</span>
         </div>
       </div>
+      {local && onStyleChange && (
+        <div>
+          <p id={styleLabel} className="mb-2 flex items-center gap-2 text-sm text-muted-foreground">
+            <Clapperboard aria-hidden className="size-4" />
+            Style
+          </p>
+          <RadioGroup
+            value={style}
+            onValueChange={(value) => onStyleChange(value === "cinematic" ? "cinematic" : "standard")}
+            aria-labelledby={styleLabel}
+            disabled={disabled}
+            className="grid grid-cols-2 gap-2"
+          >
+            {STYLES.map((option) => {
+              const id = `${styleLabel}-${option.value}`;
+              return (
+                <label
+                  key={option.value}
+                  htmlFor={id}
+                  className={cn(
+                    "flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border px-3 py-3 transition",
+                    style === option.value ? "border-primary/65 bg-primary/8" : "border-border bg-background hover:border-muted-foreground",
+                    disabled && "cursor-not-allowed opacity-70",
+                  )}
+                >
+                  <RadioGroupItem value={option.value} id={id} className="mt-0.5 shrink-0" />
+                  <span>
+                    <span className="block text-sm font-semibold">{option.title}</span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground">{option.detail}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </RadioGroup>
+        </div>
+      )}
       <div>
         <p id={resolutionLabel} className="mb-2 flex items-center gap-2 text-sm text-muted-foreground">
           <Expand aria-hidden className="size-4" />

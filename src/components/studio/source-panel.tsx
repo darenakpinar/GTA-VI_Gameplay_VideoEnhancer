@@ -10,7 +10,9 @@ import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { FilePickerButton, UploadDropzone } from "./upload-dropzone";
 
-export function ValidationMessages({ issues }: { issues: readonly ValidationIssue[] }) {
+type SourceMessage = Omit<ValidationIssue, "code"> & { code: ValidationIssue["code"] | "LOW_SOURCE_RESOLUTION" };
+
+export function ValidationMessages({ issues }: { issues: readonly SourceMessage[] }) {
   if (issues.length === 0) return null;
   return (
     <ul className="flex flex-col gap-2">
@@ -30,7 +32,7 @@ export function ValidationMessages({ issues }: { issues: readonly ValidationIssu
             <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", error ? "text-red-600" : "text-amber-600")} />
             <div>
               <p className="font-medium">{issue.title}</p>
-              <p className={cn("mt-0.5 leading-relaxed", error ? "text-red-800" : "text-amber-800")}>
+              <p className={cn("mt-0.5 leading-relaxed", error ? "text-red-800" : "text-amber-200")}>
                 {issue.message}
               </p>
             </div>
@@ -88,7 +90,15 @@ export function SourcePanel({
     );
   }
 
-  const issues = inspection.status === "inspecting" ? [] : inspection.issues;
+  const issues: SourceMessage[] = inspection.status === "inspecting" ? [] : [...inspection.issues];
+  if (inspection.status === "ready" && Math.min(inspection.metadata.width, inspection.metadata.height) < 1080) {
+    issues.push({
+      code: "LOW_SOURCE_RESOLUTION",
+      severity: "warning",
+      title: "Source resolution is below 1080p",
+      message: "You can still enhance this clip. Upscaling may leave fine details soft. For more detail, start with a 1080p or higher recording.",
+    });
+  }
 
   return (
     <section aria-label="Source video" className="surface overflow-hidden">

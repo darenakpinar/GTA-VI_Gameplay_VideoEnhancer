@@ -86,6 +86,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
   const [run, setRun] = useState<{ jobId: string; file: File } | null>(null);
   const [destination, setDestination] = useState<"local" | "cloud" | null>(null);
   const [localPhase, setLocalPhase] = useState<"PROCESSING" | "COMPLETE" | "ERROR" | null>(null);
+  const [aiDetailResult, setAiDetailResult] = useState(false);
   const [localResult, setLocalResult] = useState("");
   const [selection, setSelection] = useState(0);
   // Platform qualification is client-only, so it starts unknown and Studio
@@ -296,7 +297,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
       ? "Desktop only"
       : !localAvailable
         ? "Unavailable"
-        : platform.tier === "qualified" ? "Free · up to 30 s" : "Not yet qualified";
+        : platform.tier === "qualified" ? `Free · up to ${FREE_CLIP_SECONDS} s` : "Not yet qualified";
   const localDescription = platform?.tier === "mobile"
     ? cloudEnabled ? platform.note : "Local GPU rendering needs a desktop computer with Chrome or Edge."
     : basicProbe?.error ?? "Renders on this device. Your clip never leaves it.";
@@ -360,7 +361,7 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
           <DestinationOption
             label="Render in the cloud"
             icon={<Cloud />}
-            badge={!cloudEnabled ? "Coming soon" : IS_DEMO_MODE ? "Demo" : "Upload"}
+            badge={!cloudEnabled ? "Offline" : IS_DEMO_MODE ? "Demo" : "Upload"}
             description={!cloudEnabled
               ? "FORGE cloud GPU rendering isn't connected yet."
               : IS_DEMO_MODE
@@ -469,11 +470,21 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
                 }}
                 disabled={busy}
                 local={local}
+                onStyleChange={(style) => {
+                  const next = { ...settings, style };
+                  setSettings(next);
+                  saveDraft(file, next);
+                }}
               />
             )}
-            {local ? <LocalRender key={selection} file={file} onResult={setLocalResult}
-              height={localTarget} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
-              issue={!probe ? "Checking device support…" : probe.error ?? (metadata?.local && metadata.local.path !== "local"
+            {local ? <LocalRender key={selection} file={file} onResult={(url, aiDetail) => { setLocalResult(url); setAiDetailResult(aiDetail === true); }}
+              allowAiDetail={process.env.NEXT_PUBLIC_BROWSER_AI_DETAIL === "1" &&
+                ((width === 1280 && height === 720) || (width === 1920 && height === 1080)) &&
+                (outputSize.width === 2560 || outputSize.width === 3840)}
+              height={localTarget} style={local ? settings.style ?? "standard" : "standard"} onPhase={setLocalPhase} onUseCloud={cloudEnabled ? useCloud : undefined} disabled={!metadata || inspection?.status!=="ready" || inspection.issues.some(i=>i.severity==="error")}
+              issue={metadata && metadata.duration > FREE_CLIP_SECONDS
+                ? `Trim this clip to ${FREE_CLIP_SECONDS} seconds for a free browser GPU render.`
+                : !probe ? "Checking device support…" : probe.error ?? (metadata?.local && metadata.local.path !== "local"
                 ? `${metadata.local.reasons.join(" ")}${metadata.local.path === "cloud" ? " Render it in the cloud." : ""}`
                 : null)} /> : <>
             {needsHolder && (
@@ -605,8 +616,8 @@ export function StudioWorkspace({ mode }: { mode: StudioMode }) {
         </aside>
 
         {local && localResult && inspection?.status === "ready" && <div className="min-w-0 lg:col-start-1 lg:row-start-2">
-          <VideoComparison original={{src:inspection.url,label:"Original"}} enhanced={{src:localResult,label:"GPU export"}}
-            download={{href:localResult,fileName:(file?.name.replace(/\.[^.]+$/,"") || "gameplay")+`-${exportRate.fileSuffix}.mp4`}} />
+          <VideoComparison original={{src:inspection.url,label:"Original"}} enhanced={{src:localResult,label:aiDetailResult ? "AI detail" : "GPU export"}}
+            download={{href:localResult,fileName:(file?.name.replace(/\.[^.]+$/,"") || "gameplay")+`-${exportRate.fileSuffix}${aiDetailResult ? "-ai-detail" : ""}${settings.style === "cinematic" ? "-cinematic" : ""}.mp4`}} />
         </div>}
         {!local && job && job.status !== "canceled" && (
           <div ref={activityRef} className="min-w-0 scroll-mt-24 scroll-mb-6 lg:col-start-1 lg:row-start-2">

@@ -20,12 +20,13 @@ import { PageHero, SectionHeader } from "@/components/layout/section";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { FREE_CLIP_SECONDS, UPLOAD_LIMITS } from "@/lib/config/limits";
+import { TOKEN_CONTRACT_URL } from "@/lib/config/site";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "Ecosystem",
   description:
-    "Gameplay Studio, hybrid GPU rendering and Model Lab are live. $FORGE, the last piece of the FORGE ecosystem, is launching soon.",
+    "Explore Gameplay Studio, Model Lab and $FORGE holder access.",
 };
 
 type Tone = React.ComponentProps<typeof StatusPill>["tone"];
@@ -88,9 +89,9 @@ const LIVE_TODAY: {
   {
     icon: Wallet,
     title: "Holder access",
-    body: `Wallet signature plus a read-only balance check unlocks cloud exports longer than ${FREE_CLIP_SECONDS} seconds. Built and tested; it switches on with $FORGE.`,
-    status: "Ready at launch",
-    tone: "amber",
+    body: `Wallet signature plus a read-only balance check unlocks cloud exports longer than ${FREE_CLIP_SECONDS} seconds. Check Pricing for availability.`,
+    status: "See pricing",
+    tone: "neutral",
     full: true,
   },
 ];
@@ -99,8 +100,8 @@ const UTILITY: { title: string; body: string; status: string; tone: Tone }[] = [
   {
     title: "Longer clip exports",
     body: `Holders with the minimum balance export cloud clips longer than ${FREE_CLIP_SECONDS} seconds. This is already built into Gameplay Studio.`,
-    status: "Ready at launch",
-    tone: "amber",
+    status: "See pricing",
+    tone: "neutral",
   },
   {
     title: "Premium ecosystem features",
@@ -123,9 +124,7 @@ const UTILITY: { title: string; body: string; status: string; tone: Tone }[] = [
 ];
 
 const CLEAR = [
-  "No token has been issued yet, and there is no sale, presale or airdrop running.",
-  "The official contract address will only be published on the FORGE website and official X account. Ignore anything else.",
-  "There is no price, supply or market data, because the token does not exist yet.",
+  "Find the official contract link on the Pricing page.",
   "$FORGE is not an investment product. We make no promise of appreciation or returns.",
 ] as const;
 
@@ -154,9 +153,9 @@ const PHASES: { label: string; title: string; body: string; status: string; tone
   {
     label: "Phase 4",
     title: "$FORGE launch",
-    body: "The token goes live and holder access switches on, subject to legal and regulatory review.",
-    status: "Next",
-    tone: "amber",
+    body: "The official Ethereum contract is listed on Pricing when published.",
+    status: TOKEN_CONTRACT_URL ? "Active" : "Contract pending",
+    tone: TOKEN_CONTRACT_URL ? "green" : "neutral",
   },
   {
     label: "Later",
@@ -201,7 +200,7 @@ export default function EcosystemPage() {
       <PageHero
         eyebrow="Ecosystem"
         title="One ecosystem for GTA VI creators."
-        description="Gameplay Studio, hybrid GPU rendering and Model Lab are live today. $FORGE is the last piece, and everything it connects to is already built."
+        description="Enhance gameplay in Studio, explore the models behind each export, and check wallet access on Pricing."
       >
         <div className="flex flex-wrap gap-2">
           <StatusPill tone="green" dot>
@@ -210,8 +209,8 @@ export default function EcosystemPage() {
           <StatusPill tone="green" dot>
             Hybrid GPU · Live
           </StatusPill>
-          <StatusPill tone="amber" dot>
-            $FORGE · Launching soon
+          <StatusPill tone={TOKEN_CONTRACT_URL ? "green" : "neutral"} dot>
+            $FORGE · {TOKEN_CONTRACT_URL ? "Active" : "Contract pending"}
           </StatusPill>
         </div>
       </PageHero>
@@ -222,7 +221,6 @@ export default function EcosystemPage() {
           <h2 id="live-heading" className="text-2xl font-semibold tracking-[-0.02em] text-foreground sm:text-3xl">
             Live today
           </h2>
-          <p className="text-sm text-muted-foreground">Everything except the token launch.</p>
         </div>
         <ul className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {LIVE_TODAY.map((item, index) => (
@@ -311,7 +309,7 @@ export default function EcosystemPage() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-foreground">$FORGE</p>
-                  <StatusPill tone="amber">Launching soon</StatusPill>
+                  <Link href="/pricing#wallet-preview" className="text-sm text-primary underline">Contract details</Link>
                 </div>
                 <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">Holder access for longer exports and, later, settling GPU work.</p>
               </div>
@@ -325,19 +323,18 @@ export default function EcosystemPage() {
         <div className="container-page py-20 sm:py-24">
           <div className="grid gap-12 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16">
             <div>
-              <StatusPill tone="amber" dot>
-                Launching soon
+              <StatusPill tone={TOKEN_CONTRACT_URL ? "green" : "neutral"} dot>
+                {TOKEN_CONTRACT_URL ? "Active" : "Contract pending"}
               </StatusPill>
               <h2 className="mt-4 text-3xl leading-[1.12] font-semibold tracking-[-0.03em] text-foreground sm:text-[2.5rem]">
-                $FORGE, the last piece
+                $FORGE holder access
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground sm:text-lg">
-                $FORGE is the utility token for FORGE products. The product it plugs into is finished:
-                holder access is built into Gameplay Studio and switches on the day the token launches.
+                $FORGE is the utility token for FORGE products. Check <Link href="/pricing#wallet-preview" className="text-primary underline">Pricing</Link> for the official contract and current wallet requirements.
               </p>
 
               <div className="mt-8 rounded-2xl border border-border-tint bg-background p-6">
-                <h3 className="text-sm font-semibold text-foreground">To be clear before launch</h3>
+                <h3 className="text-sm font-semibold text-foreground">Token information</h3>
                 <ul className="mt-4 flex flex-col gap-3">
                   {CLEAR.map((item) => (
                     <li key={item} className="flex gap-3 text-sm leading-relaxed text-foreground">
@@ -381,8 +378,8 @@ export default function EcosystemPage() {
       <section className="container-page py-20 sm:py-24">
         <SectionHeader
           eyebrow="Roadmap"
-          title="Three phases done, one to go"
-          description="The product came first. The token launch is the next step, and expansion follows once it is live."
+          title="FORGE development roadmap"
+          description="Track product releases, token availability and planned features."
         />
         <ol className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
           {PHASES.map((phase, index) => (
@@ -390,11 +387,11 @@ export default function EcosystemPage() {
               as="li"
               key={phase.label}
               delay={index * 0.06}
-              className={cn("surface relative flex flex-col p-6", phase.status === "Next" && "border-amber-300/40")}
+              className={cn("surface relative flex flex-col p-6", phase.status === "Active" && "border-primary/40")}
             >
               <div className="flex items-center justify-between gap-3">
                 <span className="font-mono text-xs text-muted-foreground">{phase.label}</span>
-                <StatusPill tone={phase.tone} dot={phase.status === "Next"}>
+                <StatusPill tone={phase.tone} dot={phase.status === "Active"}>
                   {phase.status === "Done" && <Check aria-hidden />}
                   {phase.status}
                 </StatusPill>

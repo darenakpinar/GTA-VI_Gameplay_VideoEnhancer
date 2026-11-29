@@ -3,6 +3,8 @@
 // e.g. 25@0.33, to measure how the time estimate recalibrates.
 // FILTERS=off renders without per-video cleanup and finishing (parity qualification);
 // FILTERS='{"sharpen":60,…}' sets strengths by hand instead of tuning them.
+// STYLE=cinematic adds the film-look grade.
+// UPSCALE_METHOD=ai enables local AI detail.
 import { chromium } from "@playwright/test";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
@@ -16,6 +18,8 @@ const filters =
     : process.env.FILTERS?.startsWith("{")
       ? JSON.parse(process.env.FILTERS)
       : "auto";
+const upscaleMethod = process.env.UPSCALE_METHOD ?? "bicubic";
+const style = process.env.STYLE === "cinematic" ? "cinematic" : "standard";
 if (!input || !output)
   throw Error("Expected input.mp4, target height, effort, and output.mp4.");
 const root = path.resolve("public/browser-gpu");
@@ -63,7 +67,7 @@ try {
   const download = page.waitForEvent("download", { timeout: 0 });
   download.catch(() => {});
   const report = await page.evaluate(
-    async ({ target, effort, change, filters }) => {
+    async ({ target, effort, change, filters, style, upscaleMethod }) => {
       const adapter = await navigator.gpu.requestAdapter();
       const gpu = adapter?.info;
       const worker = new Worker("/browser-gpu/worker.mjs", { type: "module" });
@@ -77,7 +81,7 @@ try {
         worker.onmessage = async ({ data }) => {
           const { result, ...event } = data;
           events.push({ ...event, ms: performance.now() - started });
-          if (!changed && data.total && data.completed >= data.total * at) {
+          if (!changed && data.stage === "Rendering" && data.total && data.completed >= data.total * at) {
             changed = true;
             worker.postMessage({ id, command: "setEffort", effort: later });
             events.push({ stage: "EffortChange", effort: later, completed: data.completed, ms: performance.now() - started });
@@ -101,6 +105,7 @@ try {
               effort,
               change: change ?? null,
               filters,
+              style,
               target,
               events,
             });
@@ -113,10 +118,12 @@ try {
           height: Number(target),
           effort: Number(effort),
           filters,
+          style,
+          upscaleMethod,
         });
       });
     },
-    { target, effort, change, filters },
+    { target, effort, change, filters, style, upscaleMethod },
   );
   await (await download).saveAs(output);
   await writeFile(output + ".json", JSON.stringify(report, null, 2));

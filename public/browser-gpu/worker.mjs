@@ -1,3 +1,4 @@
+import { loadSuperResolution, supportsSuperResolution } from "./super-resolution.mjs";
 import {
   Output,
   Mp4OutputFormat,
@@ -225,6 +226,11 @@ async function render(job, run) {
     if (job.height && job.height < short)
       throw Error("Choose an output at least as large as the source.");
     const geo = geometry(desc, job.height > short ? job.height : null);
+    const upscaleMethod = job.upscaleMethod ?? "bicubic";
+    if (upscaleMethod !== "bicubic" && upscaleMethod !== "ai")
+      throw Error("Unknown upscale method.");
+    if (upscaleMethod === "ai" && !supportsSuperResolution(geo))
+      throw Error("AI detail requires landscape 720p or 1080p input and a 1440p or 4K output.");
     const outRate = mode === "interpolate" ? grid.rate * 2 : grid.rate;
     const adapter = await probe(geo.outW, geo.outH, outRate);
     let bytes = null,
@@ -234,8 +240,12 @@ async function render(job, run) {
       emit(id, "Model download");
       ({ bytes, sha256, calibration } = await loadModel(geo.canvasH, signal));
     }
+    const detail = upscaleMethod === "ai"
+      ? await loadSuperResolution(adapter, signal, (completed, total) =>
+          emit(id, "AI model download", { completed, total }))
+      : null;
     emit(id, "Warm-up");
-    renderer = await createRenderer(bytes, geo, adapter, desc.colorSpace);
+    renderer = await createRenderer(bytes, geo, adapter, desc.colorSpace, detail, signal);
     device = renderer.device;
     device.lost.then((info) =>
       run.controller.abort(
@@ -252,13 +262,16 @@ async function render(job, run) {
     signal.throwIfAborted();
     // `filters: "off"` renders without cleanup or finishing, for parity qualification;
     // an object of strengths (0–100) overrides the per-video tuning.
-    const filters =
+    const tuned =
       job.filters === "off"
         ? { ...NO_FILTERS, measured: null }
         : job.filters && typeof job.filters === "object"
           ? { ...NO_FILTERS, ...pickStrengths(job.filters), measured: null }
           : await analyse(video, times, width, height, grid.rate, geo.scale, signal);
-    renderer.configure(filters);
+    // "cinematic" adds the film-look grade (tune.mjs GRADE) to every exported frame.
+    const style = job.style === "cinematic" ? "cinematic" : "standard";
+    const filters = detail ? { ...tuned, detail: 0, sharpen: 0, dehalo: 0, antialias: 0 } : tuned;
+    renderer.configure(filters, style);
     const dir = await directory();
     const handle = await dir.getFileHandle(id, { create: true });
     writable = await handle.createWritable();
@@ -485,8 +498,11 @@ async function render(job, run) {
       total,
       sha256,
       parityMAE,
+      upscaleMethod,
+      ...(detail && { superResolutionSha256: renderer.superResolutionSha256 }),
       cuts,
       filters,
+      style,
       source: {
         container: desc.container,
         codec: desc.codec,

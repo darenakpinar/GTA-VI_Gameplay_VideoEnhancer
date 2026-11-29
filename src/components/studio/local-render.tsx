@@ -7,6 +7,7 @@ import { FrameLoader } from "@/components/ui/frame-loader";
 import { FIRST_RUN_DOWNLOAD_MB, formatEta, LOCAL_STAGES } from "@/features/enhancement/local-render";
 import { isLocalRenderFinished, LOCAL_RENDER_SCOPE, saveLocalRenderRecord, type LocalRenderRecord } from "@/features/jobs/local-render-history";
 import { cn } from "@/lib/utils";
+import type { RenderStyle } from "@/types/enhancement";
 
 type Event = {
   id: string;
@@ -16,12 +17,14 @@ type Event = {
   eta?: number | null;
   error?: string;
   result?: File;
+  upscaleMethod?: "bicubic" | "ai";
 };
 const worker = () => new Worker("/browser-gpu/worker.mjs", { type: "module" });
 const STEP_LABELS = ["Model", "Warm-up", "Render", "Finalize"];
 const STAGE_TITLE: Record<string, string> = {
   "Checking capture": "Checking capture",
   "Model download": "Loading the model",
+  "AI model download": "Downloading AI detail model",
   "Warm-up": "Warming up the GPU",
   Rendering: "Rendering",
   Finalizing: "Finalizing",
@@ -91,20 +94,26 @@ export function LocalRender({
   file,
   onResult,
   height,
+  style = "standard",
   disabled,
   issue,
   onPhase,
   onUseCloud,
+  allowAiDetail,
 }: {
   file: File | null;
-  onResult: (url: string) => void;
+  onResult: (url: string, aiDetail?: boolean) => void;
+  allowAiDetail: boolean;
   height: number;
+  /** "cinematic" adds the film-look grade. */
+  style?: RenderStyle;
   disabled: boolean;
   issue: string | null;
   onPhase: (value: "PROCESSING" | "COMPLETE" | "ERROR" | null) => void;
   /** Switches Studio to cloud rendering after a local failure. */
   onUseCloud?: () => void;
 }) {
+  const [upscaleMethod, setUpscaleMethod] = useState<"bicubic" | "ai">("ai");
   const [effort, setEffort] = useState(50);
   const [event, setEvent] = useState<Event | null>(null);
   const active = useRef<{ w: Worker; id: string; release: () => void; record: LocalRenderRecord } | null>(
@@ -154,7 +163,7 @@ export function LocalRender({
     return () => window.removeEventListener("beforeunload", warn);
   }, [busy]);
 
-  function start() {
+  function start(method = allowAiDetail ? upscaleMethod : "bicubic") {
     if (!file || busy || issue || disabled) return;
     dispose();
     onResult("");
@@ -195,7 +204,7 @@ export function LocalRender({
       }
       if (data.result) {
         resultUrl.current = URL.createObjectURL(data.result);
-        onResult(resultUrl.current);
+        onResult(resultUrl.current, data.upscaleMethod === "ai");
         w.terminate();
         onPhase("COMPLETE");
       }
@@ -207,7 +216,7 @@ export function LocalRender({
       .request(LOCAL_RENDER_SCOPE + "-" + id, async () => {
         if (active.current?.id === id) {
           saveLocalRenderRecord(record);
-          w.postMessage({ command: "start", id, file, height, effort });
+          w.postMessage({ command: "start", id, file, height, effort, style, upscaleMethod: method });
         }
         await lifetime;
       })
@@ -227,7 +236,7 @@ export function LocalRender({
     setEvent({ id: "", stage: "Canceled" });
   }
 
-  const stageIndex = event ? LOCAL_STAGES.indexOf(event.stage as (typeof LOCAL_STAGES)[number]) : -1;
+  const stageIndex = event ? LOCAL_STAGES.indexOf((event.stage === "AI model download" ? "Model download" : event.stage) as (typeof LOCAL_STAGES)[number]) : -1;
   const completed = event?.completed ?? 0;
   const total = event?.total ?? 0;
   const percent = total ? Math.min(100, Math.round((completed / total) * 100)) : 0;
@@ -324,15 +333,15 @@ export function LocalRender({
             </div>
           </div>
 
-          {(event.stage === "Rendering" || event.stage === "Finalizing") && (
+          {(event.stage === "Rendering" || event.stage === "Finalizing" || event.stage === "AI model download") && (
             <div>
               <div
                 role="progressbar"
-                aria-label="Frames rendered"
+                aria-label={event.stage === "AI model download" ? "AI model download" : "Frames rendered"}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={percent}
-                aria-valuetext={`${completed} of ${total} frames`}
+                aria-valuetext={event.stage === "AI model download" ? `${percent}% downloaded` : `${completed} of ${total} frames`}
                 className="h-1.5 overflow-hidden rounded-full bg-secondary"
               >
                 <div
@@ -343,7 +352,7 @@ export function LocalRender({
               <div className="mt-1.5 flex justify-between gap-3 font-mono text-xs text-muted-foreground tabular-nums">
                 <span>{percent}%</span>
                 <span>
-                  {event.stage === "Finalizing" ? "Verifying export" : event.eta == null ? "Estimating…" : formatEta(event.eta)}
+                  {event.stage === "AI model download" ? "Downloading model" : event.stage === "Finalizing" ? "Verifying export" : event.eta == null ? "Estimating…" : formatEta(event.eta)}
                 </span>
               </div>
             </div>
@@ -382,12 +391,28 @@ export function LocalRender({
               )}
             </div>
           )}
+          {allowAiDetail && (
+            <label className="grid gap-1 text-sm">
+              Upscale quality
+              <select className="rounded-lg border border-border bg-background p-2" value={upscaleMethod}
+                onChange={(e) => setUpscaleMethod(e.target.value === "ai" ? "ai" : "bicubic")}>
+                <option value="bicubic">Fast upscale</option>
+                <option value="ai">AI detail</option>
+              </select>
+            </label>
+          )}
+          {event?.stage === "Failed" && allowAiDetail && upscaleMethod === "ai" && (
+            <Button type="button" variant="outline" disabled={disabled || !!issue} onClick={() => {
+              setUpscaleMethod("bicubic");
+              start("bicubic");
+            }}>Retry with Fast upscale</Button>
+          )}
           <Button
             type="button"
             size="lg"
             className="gameplay-render w-full"
             disabled={disabled || !file || !!issue}
-            onClick={start}
+            onClick={() => start()}
           >
             {event?.stage === "Failed" ? "Retry: Render on my GPU" : "Render on my GPU"}
           </Button>

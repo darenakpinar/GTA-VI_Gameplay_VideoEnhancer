@@ -47,12 +47,15 @@ export interface EnhancementPreset {
 
 export type ScaleFactor = 1 | 2;
 export type GameplayTargetHeight = 1440 | 2160;
+export type RenderStyle = "standard" | "cinematic";
 export type StudioMode = "standard" | "gameplay";
 
 export interface EnhancementSettings {
   preset: EnhancementPresetId;
   scale: ScaleFactor;
   targetHeight?: GameplayTargetHeight;
+  /** Look of a GPU (browser) render: "cinematic" adds a film-look colour grade. */
+  style?: RenderStyle;
   /** Older saved settings implicitly use Standard Enhancement. */
   mode?: StudioMode;
 }
