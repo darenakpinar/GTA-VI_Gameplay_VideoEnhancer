@@ -2,6 +2,8 @@
 
     cleanup     delete expired files, then the metadata that described them
     recover     requeue or fail jobs whose worker died; re-send lost queue messages
+    usage       seven-day product usage from the database
+    visits      hourly requests, page views and unique IPs from the access log (--hours, default 48)
     reset-dev   wipe ALL local data: database rows, stored videos, queue (development only)
 """
 
@@ -19,18 +21,24 @@ from app.core.logging import configure_logging
 from app.db.models import EnhancementJob, GuestSession, JobEvent, MediaAsset, Owner
 from app.db.session import session_scope
 from app.services.usage import weekly_usage
+from app.services.visits import visits_report
 from app.workers.maintenance import cleanup, recover_and_resend
 from app.workers.runtime import build_runtime
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["cleanup", "recover", "usage", "reset-dev"])
+    parser.add_argument("command", choices=["cleanup", "recover", "usage", "visits", "reset-dev"])
     parser.add_argument("--yes", action="store_true", help="confirm reset-dev")
+    parser.add_argument("--hours", type=int, default=48, help="visits: how many hours back (default 48)")
     args = parser.parse_args(argv)
 
     settings = get_settings()
     configure_logging(settings.log_level)
+    if args.command == "visits":
+        # Reads only the access log files: no database, storage or queue needed.
+        print(json.dumps(visits_report(settings.access_log_dir, hours=args.hours), indent=2))
+        return 0
     runtime = build_runtime(settings)
 
     if args.command == "usage":

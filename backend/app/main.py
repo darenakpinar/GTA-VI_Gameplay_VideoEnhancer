@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app import __version__
 from app.api import health, jobs, uploads, wallet
 from app.api.middleware import ResponseMiddleware
+from app.core.access_log import build_access_logger
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging
@@ -49,7 +50,11 @@ def create_app(
     # Catalogue only (labels, stages, presets). Jobs run on workers, each with a fresh engine.
     app.state.engines = {engine.info.id: engine for engine in all_engines(settings)}
 
-    app.add_middleware(ResponseMiddleware, settings=settings)
+    app.add_middleware(
+        ResponseMiddleware,
+        settings=settings,
+        access_logger=build_access_logger(settings.access_log_dir, settings.access_log_retention_days),
+    )
     # Outermost, so CORS headers are present on error responses too.
     app.add_middleware(
         CORSMiddleware,

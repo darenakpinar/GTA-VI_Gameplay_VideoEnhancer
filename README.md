@@ -202,7 +202,15 @@ worker checks once more before processing. Frontend values live in
   another browser cannot see or download them.
 - Files are deleted 24 hours after they are created, or immediately when you
   remove a job from the Dashboard. Job metadata follows 30 days later.
-- No personal data, payment data or cryptocurrency data is stored.
+- Personal data is limited to two logs. The API access log (when
+  `FORGE_ACCESS_LOG_DIR` is set) records each request's IP address, time,
+  path and status, and is deleted after `FORGE_ACCESS_LOG_RETENTION_DAYS`
+  (default 14). Wallet connection records hold a public address, network and
+  time, and are deleted after `FORGE_WALLET_EVENT_RETENTION_DAYS` (default 365).
+  Behind a Cloudflare tunnel, set `FORGE_TRUSTED_PROXIES` so the IP (and the
+  per-visitor rate limits) use the visitor's address, not the tunnel's.
+  `python -m app.cli visits` reports hourly page views and unique IPs.
+- No payment data is stored.
 - **Use my GPU** (Gameplay Studio, behind `NEXT_PUBLIC_BROWSER_GPU`) renders
   entirely in the browser. The clip and the finished MP4 never leave the
   device, and no upload, job or session is created. The browser downloads the

@@ -14,6 +14,7 @@ from datetime import timedelta
 from redis.exceptions import RedisError
 from sqlalchemy import select
 
+from app.core.access_log import prune_access_logs
 from app.db.models import EnhancementJob, JobStatus, MediaAsset
 from app.db.session import session_scope
 from app.processing.conform import source_profile
@@ -72,6 +73,9 @@ def cleanup(runtime: Runtime) -> None:
         metadata_retention=timedelta(days=runtime.settings.metadata_retention_days),
         wallet_retention=timedelta(days=runtime.settings.wallet_event_retention_days),
     )
+    deleted = prune_access_logs(runtime.settings.access_log_dir, runtime.settings.access_log_retention_days)
+    if deleted:
+        logger.info("access logs pruned", extra={"files_deleted": deleted})
 
 
 class MaintenanceThread(threading.Thread):
