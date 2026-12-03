@@ -4,6 +4,8 @@ import { API_BASE_URL, CF_WEB_ANALYTICS_TOKEN } from "@/lib/config/site";
 
 // Matches the backend default, FORGE_WALLET_EVENT_RETENTION_DAYS.
 const WALLET_RECORD_DAYS = 365;
+// Matches the backend default, FORGE_ACCESS_LOG_RETENTION_DAYS.
+const ACCESS_LOG_DAYS = 14;
 
 export const metadata: Metadata = { title: "Privacy", description: "How ClipRescue handles previews, uploads, job history, and file removal." };
 
@@ -23,6 +25,9 @@ export default function PrivacyPage() {
         <GuideSection title="Wallet verification for longer clips">
           <p>When you choose holder access, the API uses your public wallet address and a signed message to verify ownership. It checks the FORGE balance through the configured blockchain provider and links the verified address to your browser session for up to 15 minutes. Free clips do not require a wallet.</p>
           <p>To count holders over time, FORGE records your public wallet address, the network, and the time when you connect a wallet and again when verification succeeds. These records do not include your IP address, browser details, or a link to your session or videos, and they are deleted after {WALLET_RECORD_DAYS} days.</p>
+        </GuideSection>
+        <GuideSection title="Request logs">
+          <p>Each request your browser makes to the FORGE API is logged with your IP address, the time, the address requested, and the result. FORGE uses these logs to keep the service secure, stop abuse such as excessive requests, and count visitors. The logs are kept separately from your session, videos, and wallet records, and are deleted after {ACCESS_LOG_DAYS} days.</p>
         </GuideSection>
         <GuideSection title="Retention and removal">
           <p>The default media retention period is 24 hours. Your deployment can use a different period, so check the expiry shown for your result. Job history can remain after the video expires.</p>

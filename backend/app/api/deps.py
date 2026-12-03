@@ -11,6 +11,7 @@ from fastapi import Depends, Request
 from redis import Redis
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.client_ip import FORWARDED_HEADER, resolve_client_ip
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.session import session_scope
@@ -46,9 +47,14 @@ def get_db(factory: Annotated[sessionmaker[Session], Depends(get_session_factory
 
 
 def client_ip(request: Request) -> str:
-    # Deliberately not X-Forwarded-For: behind a proxy, run uvicorn with
-    # --proxy-headers and a trusted --forwarded-allow-ips so this is correct.
-    return request.client.host if request.client else "unknown"
+    # Deliberately not X-Forwarded-For: only Cloudflare's CF-Connecting-IP, and only
+    # from FORGE_TRUSTED_PROXIES (the tunnel), so rate limits key on the real visitor.
+    settings: Settings = request.app.state.settings
+    return resolve_client_ip(
+        request.client.host if request.client else None,
+        request.headers.get(FORWARDED_HEADER),
+        settings.trusted_proxy_networks,
+    )
 
 
 def limit(request: Request, scope: str, identity: str, maximum: int) -> None:

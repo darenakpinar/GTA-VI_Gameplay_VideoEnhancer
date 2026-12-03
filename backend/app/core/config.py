@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     public_api_url: str = "http://localhost:8000"
     # Comma-separated list of browser origins allowed to call the API.
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    # Peers (IPs or CIDRs) allowed to report the visitor's address in CF-Connecting-IP.
+    # Empty: never trusted, so the TCP peer is used. In production, the tunnel's gateway.
+    trusted_proxies: str = ""
 
     session_cookie_name: str = "forge_session"
     session_cookie_secure: bool = False
@@ -121,11 +124,21 @@ class Settings(BaseSettings):
     asset_retention_hours: int = 24
     # Job and asset rows (metadata only) are kept this long after the files go.
     metadata_retention_days: int = 30
+    # Access log with each request's IP address, written to daily files in this folder
+    # and deleted after access_log_retention_days. Unset: no access log is written.
+    access_log_dir: Path | None = None
+    access_log_retention_days: int = Field(default=14, gt=0)
     # Wallet connection and verification records are kept this long.
     wallet_event_retention_days: int = Field(default=365, gt=0)
 
     @model_validator(mode="after")
     def _check_production(self) -> Settings:
+        from app.core.client_ip import parse_networks
+
+        try:
+            parse_networks(self.trusted_proxies)
+        except ValueError as exc:
+            raise ValueError(f"FORGE_TRUSTED_PROXIES must be IPs or CIDRs: {exc}") from exc
         if self.environment == "production":
             if not self.session_cookie_secure:
                 raise ValueError("FORGE_SESSION_COOKIE_SECURE must be true in production")
@@ -136,6 +149,12 @@ class Settings(BaseSettings):
         if self.storage_backend == "s3" and not self.s3_bucket:
             raise ValueError("FORGE_S3_BUCKET is required when FORGE_STORAGE_BACKEND=s3")
         return self
+
+    @property
+    def trusted_proxy_networks(self) -> tuple:
+        from app.core.client_ip import parse_networks
+
+        return parse_networks(self.trusted_proxies)
 
     @property
     def cors_origin_list(self) -> list[str]:
