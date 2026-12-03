@@ -7,6 +7,10 @@ export interface CatalogWallet extends WalletOption {
 }
 
 export const WALLET_CATALOG: CatalogWallet[] = [
+  // First: $FORGE is on Robinhood Chain, which Robinhood Wallet supports natively. Mobile only
+  // (no browser extension): visitors scan the WalletConnect QR or use the app's dapp browser.
+  // No logo file yet, so the picker shows its generic wallet icon.
+  { id: "robinhood", name: "Robinhood Wallet", downloadUrl: "https://robinhood.com/web3-wallet/", matches: (name) => name === "robinhoodwallet" || name === "robinhood" },
   { id: "metamask", name: "MetaMask", icon: "/wallets/metamask.svg", downloadUrl: "https://metamask.io/download/", matches: (name) => name === "metamask" },
   { id: "trust", name: "Trust Wallet", icon: "/wallets/trust.svg", downloadUrl: "https://trustwallet.com/download", matches: (name) => name === "trustwallet" },
   { id: "coinbase", name: "Coinbase Wallet", icon: "/wallets/coinbase.svg", downloadUrl: "https://www.coinbase.com/wallet/downloads", matches: (name) => name === "coinbasewallet" || name === "baseapp", mobileBrowser: true },
