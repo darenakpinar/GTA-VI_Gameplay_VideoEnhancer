@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # Fallback minimum in whole tokens, used until a live price is available.
     holder_min_tokens: int | None = Field(default=None, gt=0)
     holder_rpc_url: str | None = None
+    # Block the token balance is read at. "finalized" waits for L1 finality (about 18 min
+    # on Robinhood Chain), so a fresh buyer would be refused that long; "latest" uses the
+    # chain's sequencer-confirmed head. "safe" sits in between.
+    holder_balance_block: Literal["finalized", "safe", "latest"] = "finalized"
     # Live pricing: each tier's minimum is the euro value below divided by the token's
     # EUR price (DexScreener pool price in USD over Chainlink EUR/USD), rounded up.
     holder_live_pricing: bool = True
@@ -85,8 +89,10 @@ class Settings(BaseSettings):
     holder_min_value_eur_cloud: float = Field(default=7.99, gt=0)
     # Pools thinner than this are ignored, so a tiny pool can't set the price.
     holder_min_liquidity_usd: float = Field(default=10_000, ge=0)
-    # Chainlink EUR/USD on Ethereum mainnet.
+    # Chainlink EUR/USD on Ethereum mainnet, read through its own Ethereum RPC so the token
+    # can live on another chain (e.g. Robinhood Chain).
     holder_eur_usd_feed: str = Field(default="0xb49f677943BC038e9857d61E7d053CaA2C1734C1", pattern=r"^0x[0-9a-fA-F]{40}$")
+    holder_eur_usd_rpc_url: str = "https://ethereum-rpc.publicnode.com"
     holder_price_url: str = "https://api.dexscreener.com/latest/dex/tokens/"
 
     # --- Processing --------------------------------------------------------
@@ -144,6 +150,8 @@ class Settings(BaseSettings):
                 raise ValueError("FORGE_SESSION_COOKIE_SECURE must be true in production")
             if self.holder_rpc_url and not self.holder_rpc_url.startswith("https://"):
                 raise ValueError("FORGE_HOLDER_RPC_URL requires HTTPS in production")
+            if not self.holder_eur_usd_rpc_url.startswith("https://"):
+                raise ValueError("FORGE_HOLDER_EUR_USD_RPC_URL requires HTTPS in production")
             if not self.cors_origin_list or any(not origin.startswith("https://") for origin in self.cors_origin_list):
                 raise ValueError("FORGE_CORS_ORIGINS requires explicit HTTPS origins in production")
         if self.storage_backend == "s3" and not self.s3_bucket:

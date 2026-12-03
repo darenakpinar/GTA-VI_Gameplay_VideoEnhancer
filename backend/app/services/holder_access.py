@@ -53,7 +53,7 @@ def check_balance(settings: Settings, address: str, minimum_tokens: int | None =
         return result
 
     def read(client: httpx.Client, data: str) -> int:
-        result = rpc(client, "eth_call", [{"to": contract, "data": data}, "finalized"])
+        result = rpc(client, "eth_call", [{"to": contract, "data": data}, settings.holder_balance_block])
         if len(result) != 66:
             raise ValueError("Invalid ERC-20 return value")
         return int(result, 16)
