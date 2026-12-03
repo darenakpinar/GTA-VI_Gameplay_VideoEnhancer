@@ -78,7 +78,8 @@ export function PricingHolderAccess() {
 
 function HolderConnection({ preview }: { preview: boolean }) {
   const livePolicy = useHolderPolicy();
-  const policy = preview ? { enabled: true, minimum: null, chainId: 1, tokenAddress: null } : livePolicy;
+  // Robinhood Chain mainnet (4663) for the local design preview.
+  const policy = preview ? { enabled: true, minimum: null, chainId: 4663, tokenAddress: null } : livePolicy;
   const [verification, setVerification] = useHolderVerification(!preview && policy?.enabled === true);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pendingWallet, setPendingWallet] = useState<string | null>(null);

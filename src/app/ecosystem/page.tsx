@@ -153,7 +153,7 @@ const PHASES: { label: string; title: string; body: string; status: string; tone
   {
     label: "Phase 4",
     title: "$FORGE launch",
-    body: "The official Ethereum contract address is listed on Pricing when published.",
+    body: "The official Robinhood Chain contract address is listed on Pricing when published.",
     // Shown live from the API's token address; these values are only the fallback.
     status: "Contract pending",
     tone: "neutral",

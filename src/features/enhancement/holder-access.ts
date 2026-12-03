@@ -130,7 +130,7 @@ export function networkName(chainId: number | null) {
 }
 
 export async function verifyHolder(policy: HolderPolicy, provider = defaultBrowserWallet()) {
-  if (!provider) throw new Error("Enable your Ethereum-compatible wallet extension or open FORGE in your wallet browser.");
+  if (!provider) throw new Error("Enable a wallet extension that supports Robinhood Chain, or open FORGE in your wallet's browser.");
   const accounts = await requestWallet(provider, { method: "eth_requestAccounts" });
   if (!Array.isArray(accounts) || typeof accounts[0] !== "string") throw new Error("Choose a wallet account to continue.");
   const address = accounts[0];
