@@ -33,7 +33,10 @@ TIMEOUT_SECONDS = 4
 LATEST_ROUND_DATA = "0xfeaf968c"
 DECIMALS = "0x313ce567"
 # DexScreener chain slugs for the chains holder access supports.
-DEXSCREENER_CHAINS = {1: "ethereum", 8453: "base", 42161: "arbitrum", 10: "optimism", 137: "polygon", 56: "bsc"}
+DEXSCREENER_CHAINS = {
+    1: "ethereum", 8453: "base", 42161: "arbitrum", 10: "optimism", 137: "polygon", 56: "bsc",
+    4663: "robinhood",  # Robinhood Chain mainnet
+}
 
 
 @dataclass(frozen=True)
@@ -100,7 +103,8 @@ def parse_round(result: str, decimals: int, *, now: float) -> float:
 
 def _eth_call(client: httpx.Client, settings: Settings, data: str) -> str:
     response = client.post(
-        settings.holder_rpc_url,
+        # The feed is on Ethereum mainnet, whatever chain the token is on.
+        settings.holder_eur_usd_rpc_url,
         json={"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": settings.holder_eur_usd_feed, "data": data}, "latest"]},
     )
     response.raise_for_status()
@@ -113,7 +117,7 @@ def _eth_call(client: httpx.Client, settings: Settings, data: str) -> str:
 def fetch_quote(settings: Settings, *, now: float | None = None) -> PriceQuote:
     now = time.time() if now is None else now
     chain = DEXSCREENER_CHAINS.get(settings.holder_chain_id or 0)
-    if not chain or not settings.holder_token_address or not settings.holder_rpc_url:
+    if not chain or not settings.holder_token_address or not settings.holder_eur_usd_rpc_url:
         raise PriceUnavailable("Live pricing isn't configured for this chain")
     token = settings.holder_token_address
     with httpx.Client(timeout=TIMEOUT_SECONDS) as client:
