@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { API_BASE_URL, browserApiUrl } from "@/lib/config/site";
 import { defaultBrowserWallet, type BrowserWallet } from "./browser-wallets";
+import { ensureWalletChain } from "./wallet-chain";
 
 interface WalletStatus {
   address: string | null;
@@ -134,8 +135,9 @@ export async function verifyHolder(policy: HolderPolicy, provider = defaultBrows
   const accounts = await requestWallet(provider, { method: "eth_requestAccounts" });
   if (!Array.isArray(accounts) || typeof accounts[0] !== "string") throw new Error("Choose a wallet account to continue.");
   const address = accounts[0];
-  const chain = await requestWallet(provider, { method: "eth_chainId" });
-  if (Number(chain) !== policy.chainId) throw new Error(`Switch your wallet to ${networkName(policy.chainId)} and try again.`);
+  if (policy.chainId === null) throw new Error("Holder verification is unavailable right now.");
+  // Switch the wallet to the token's network, offering to add it if the wallet doesn't know it.
+  await ensureWalletChain(provider, policy.chainId, networkName(policy.chainId));
   const { message } = await walletApi<{ message: string }>("challenge", { address });
   const bytes = Array.from(new TextEncoder().encode(message), byte => byte.toString(16).padStart(2, "0")).join("");
   const signature = await requestWallet(provider, { method: "personal_sign", params: ["0x" + bytes, address] });
