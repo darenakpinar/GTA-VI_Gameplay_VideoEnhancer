@@ -1,47 +1,163 @@
-# FORGE — ClipRescue
+# FORGE
 
-**ClipRescue** is FORGE's video-enhancement product: a Next.js frontend and a
-Python backend that uploads, queues, processes and returns real video.
+![FORGE Gameplay Studio: Experience GTA VI in 4K at 60 FPS](docs/images/forge-studio-hero.webp)
 
-> **What it does today.** The backend runs **Standard Enhancement**:
-> conventional FFmpeg processing (hqdn3d noise reduction, Lanczos 2× scaling,
-> H.264 encoding, original audio kept). **It is not AI**, and it cannot recover
-> detail that is not in the source. AI restoration on NVIDIA GPU workers is
-> designed for but not built; the UI lists it as *Not available*.
+**FORGE is an AI video enhancer for GTA VI gameplay.** It turns 30 FPS captures
+into smooth 60 FPS video and upscales them to 1440p or 4K, right in your
+browser, on your own GPU. Your clip never leaves your device.
 
-| Document | Contents |
+**Live at [forgeenhance.xyz](https://forgeenhance.xyz)** · Studio:
+[forgeenhance.xyz/studio](https://forgeenhance.xyz/studio)
+
+> FORGE is an independent project. It is not affiliated with, endorsed by or
+> sponsored by Rockstar Games or Take-Two Interactive. *Grand Theft Auto* and
+> *GTA* are trademarks of Take-Two Interactive.
+
+---
+
+## What it does
+
+| | |
 | --- | --- |
-| [`interpolation/README.md`](interpolation/README.md) | Standalone NVIDIA gameplay interpolation worker, model export and GPU qualification |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | How the frontend, API, queue, worker and storage fit together |
-| [`docs/DATABASE.md`](docs/DATABASE.md) | Schema, ER diagram, integrity, concurrency, retention |
-| [`docs/GPU_INTEGRATION.md`](docs/GPU_INTEGRATION.md) | GPU plan, model and licence evaluation, remaining AI work |
+| **AI frame interpolation** | Doubles the frame rate: 30 → 60 FPS (29.97 → 59.94, 24 → 48, 25 → 50). A neural network predicts the in-between frame for every pair. |
+| **GPU upscale** | Exports at Original, 1440p or 4K. Choose fast bicubic resizing on the GPU, or **AI detail**, an upscaler fine-tuned on GTA VI gameplay (see below). |
+| **Cinematic style** | Optional film-look grade: deeper shadows, warm highlights, teal shadows. |
+| **Raw captures welcome** | MP4, MOV, MKV, WebM and MPEG-TS with H.264, HEVC, VP9 or AV1, including variable frame rate, portrait, rotated and 10-bit SDR clips. Pictures larger than 1080p are scaled to fit, long clips get trim handles, and black bars can be cropped in one click. |
+| **Cut-aware** | Detects hard cuts on the GPU and holds the frame instead of blending two shots together. |
+| **Verified export** | Every MP4 is checked for frame count, timing, size and audio before you can download it. Source audio is kept. |
+| **Private by design** | Rendering runs in the browser with WebGPU and WebCodecs. Nothing is uploaded. |
 
-## Planned ClipRescue feature — FORGE Auditions
+### Access and $FORGE
 
-Before ordering a full upscale, a creator can compare two restoration agents
-on the same five seconds of their own video. ClipRescue selects a passage
-with difficult motion or fine detail. Each agent tests an upscaling method
-and can adjust it if the preview shows flicker or over-sharpening. The creator
-plays both previews alongside the source and chooses an agent for the full clip.
+- **Free:** clips up to **10 seconds** on your own GPU.
+- **Holders:** a verified wallet holding at least **€4.99 worth of $FORGE**
+  unlocks clips up to **30 seconds** on your GPU. A cloud tier (**€7.99 worth**,
+  300 seconds a week) is planned.
+- **$FORGE** is on **Robinhood Chain** (chain 4663):
+  [`0xfA2091A09D222A2c631c6d4Acc817C6f0f448001`](https://robinhoodchain.blockscout.com/token/0xfA2091A09D222A2c631c6d4Acc817C6f0f448001).
+  The token minimums follow the live price. The API reads the most liquid
+  Uniswap pool through DexScreener and converts it with Chainlink's EUR/USD feed.
+- **Wallets:** any browser wallet extension (MetaMask, Rabby and others), or
+  scan a WalletConnect QR code with a mobile wallet such as **Robinhood
+  Wallet**. Verification only asks you to sign a message, and your tokens stay
+  in your wallet. If your wallet isn't on Robinhood Chain, FORGE offers to switch
+  to it or to add it.
 
-For a public demo, both agents would receive a compressed copy of an HD clip.
-Viewers could try to spot the original, see the reveal, and try an agent on
-their own footage. A future creator program could pay the author of a
-specialist agent when a customer selects it for a paid render.
+---
 
-## Requirements
+## The AI models
+
+FORGE runs two neural networks, both in your browser through ONNX Runtime Web on
+WebGPU.
+
+| Feature | Model | Trained by FORGE? | License |
+| --- | --- | --- | --- |
+| **AI frame interpolation** (60 FPS) | [Practical-RIFE](https://github.com/hzwer/Practical-RIFE) **4.25**, exported as fixed-size FP32 ONNX for 720p and 1080p | **No.** These are the official pretrained weights, unchanged. | MIT |
+| **AI detail** upscaling (optional) | Compact SRVGG network, warm-started from [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) `realesr-general-x4v3` | **Yes.** Fine-tuned on **GTA VI gameplay frames** (below). | BSD-3-Clause (base model) |
+
+### How AI detail was fine-tuned on GTA VI frames
+
+The goal was an upscaler that knows the look of GTA VI: palm fronds and foliage,
+road markings, signage, car paint, HUD text and the map overlay.
+
+- **Data.** Frames sampled from about **1 h 44 min of 4K (3840×2160) HDR
+  60 FPS GTA VI gameplay**: driving, city streets, highways and coastline. The
+  HDR (PQ/BT.2020) video was converted to SDR BT.709 with a LUT, so training
+  matches what players actually capture.
+- **Pairs.** Each training example is a high-resolution crop and the same crop
+  at half resolution. Two variants were made from every crop:
+  - **clean:** downscaled only;
+  - **compressed:** re-encoded with H.264 at CRF 18–35, some encoded twice, to
+    imitate the recordings and re-uploads people actually have.
+- **Training.** A short warm-start fine-tune of the 2× residual network:
+  - L1 loss plus an edge (gradient) loss;
+  - AdamW with a cosine learning-rate schedule, batch size 4, 48-pixel crops.
+- **Selection.** Separate time ranges and clips were held out for evaluation.
+  The checkpoint was chosen at **step 1,200**:
+
+  | Held-out set | Gain over bicubic |
+  | --- | --- |
+  | Clean frames | **+0.44 dB** PSNR |
+  | Compressed frames | **+0.02 dB** PSNR |
+
+  Full-clip regression renders on unseen gameplay were checked before release.
+  The gain is mostly sharper edges and text on clean captures. On heavily
+  compressed video, AI detail stays close to bicubic.
+- **Shipped as** an FP32 model plus an FP16 variant for speed. Each is
+  checksum-pinned (`public/browser-gpu/super-resolution/manifest.json`) and
+  calibrated on your GPU before every render. If the FP16 path fails, Studio
+  falls back to FP32.
+
+The interpolation model was **not** retrained. RIFE 4.25 already generalises
+well to game footage. FORGE checks it instead:
+- **Every export** is verified against the reference model on your GPU before
+  the model is used.
+- **Qualification** compares its in-between frames with real 60 FPS frames that
+  were held back, and requires it to beat simple frame repetition.
+
+On an RTX 4060 Ti test render, the interpolated frames scored SSIM **0.9912**,
+against **0.9899** for repeating the previous frame.
+
+---
+
+## How a render works
+
+```text
+your clip ─► WebCodecs decode ─► conform to a constant frame rate ─► YUV planes on the GPU
+         ─► cut detection ─► RIFE 4.25 midpoint frames ─► per-video cleanup
+            (denoise, deblock, sharpen, anti-alias, measured from your clip)
+         ─► upscale (bicubic or AI detail) ─► optional Cinematic grade
+         ─► WebCodecs H.264 encode ─► MP4 with your original audio ─► verify ─► download
+```
+
+- **Render effort** (25–100%) paces the GPU, so your computer stays usable.
+- **The colour pipeline** reads the decoded YUV planes directly and converts them
+  with the source's own matrix. Browser colour management isn't involved, so
+  colours match the original.
+- **Requirements:** a desktop browser with WebGPU and WebCodecs, such as Chrome
+  or Edge on Windows or Apple-silicon Macs.
+
+Full design and qualification plan:
+[`docs/BROWSER_GPU_RENDERING.md`](docs/BROWSER_GPU_RENDERING.md).
+
+**Cloud rendering** on an NVIDIA GPU (RTX 4060 Ti) uses the same RIFE 4.25
+model through a native LibTorch/CUDA worker (`interpolation/`). The worker is
+built and passes a test render. It opens once every output profile has passed
+qualification.
+
+---
+
+## Tech stack
+
+- **Frontend:** Next.js 16, React 19, TypeScript, Tailwind CSS 4, Three.js
+  (React Three Fiber) for the 3D scenes.
+- **In-browser rendering:**
+  - WebGPU and WGSL shaders;
+  - WebCodecs and [Mediabunny](https://mediabunny.dev) for demuxing and muxing;
+  - ONNX Runtime Web (WebGPU execution provider).
+- **Wallets:** EIP-6963 browser wallets, WalletConnect (Reown) for mobile,
+  Sign-In-With-Ethereum-style signed messages.
+- **Backend:**
+  - FastAPI, PostgreSQL (SQLAlchemy and Alembic), Redis and RQ workers;
+  - FFmpeg for the cloud conform and verification;
+  - holder checks by direct JSON-RPC balance reads.
+- **GPU worker:** C++ LibTorch, CUDA and NVDEC/NVENC (`interpolation/`).
+- **Hosting:** Docker Compose behind a Cloudflare tunnel.
+
+---
+
+## Run it locally
+
+### Requirements
 
 | Tool | Version | Notes |
 | --- | --- | --- |
 | Node.js | 22+ | frontend |
 | Python | 3.11+ (developed on 3.12) | backend |
-| FFmpeg and FFprobe | recent | `brew install ffmpeg`. Developed on 9.0; the Docker image has 7.1 |
+| FFmpeg and FFprobe | recent | `brew install ffmpeg` |
 | Docker | any recent | runs Redis and PostgreSQL |
 
-The Studio and Standard Enhancement backend run on an Apple Silicon Mac. The
-standalone gameplay interpolation worker requires Linux and an NVIDIA GPU.
-
-## First-time setup
+### Setup
 
 ```bash
 npm install
@@ -55,29 +171,24 @@ python3.12 -m venv backend/.venv && backend/.venv/bin/pip install -r backend/req
 cp backend/.env.example backend/.env && cp .env.example .env.local
 ```
 
-## Run it
+To try **Use my GPU** locally, set `NEXT_PUBLIC_BROWSER_GPU=1` in `.env.local`.
+Set `NEXT_PUBLIC_BROWSER_AI_DETAIL=1` as well to enable AI detail.
 
-Start Redis and PostgreSQL:
+### Start
 
 ```bash
 docker compose up -d
 ```
 
-Start the API and one worker (applies database migrations first):
-
 ```bash
 npm run dev:backend
 ```
-
-Start the frontend:
 
 ```bash
 npm run dev
 ```
 
-Open <http://localhost:3000/studio>, choose an MP4, press **Process video**, and
-watch it go through the real pipeline. The result appears next to your original
-and can be downloaded.
+Open <http://localhost:3000/studio>.
 
 | Service | URL |
 | --- | --- |
@@ -86,180 +197,36 @@ and can be downloaded.
 | API docs (development only) | <http://localhost:8000/docs> |
 | Health | <http://localhost:8000/api/v1/health> |
 
-### Running the pieces separately
+**Demo mode:** remove `NEXT_PUBLIC_FORGE_API_URL` from `.env.local` and the
+frontend runs without a backend. Demo runs are labelled as such everywhere.
 
-```bash
-cd backend && .venv/bin/alembic upgrade head
-```
+### Configuration
 
-```bash
-cd backend && .venv/bin/uvicorn app.main:create_app --factory --port 8000
-```
-
-```bash
-cd backend && .venv/bin/python -m app.workers.enhancement_worker
-```
-
-Run the worker command in more terminals for more workers; they coordinate
-through Redis and the database.
-
-### Without PostgreSQL
-
-Set `FORGE_DATABASE_URL=sqlite:///./var/forge.db` in `backend/.env`. Redis is
-still required for the queue.
-
-### Everything in containers
-
-```bash
-docker compose --profile app up -d --build
-```
-
-Builds a CPU image (Python + FFmpeg) and runs the API and a worker in it.
-Running natively is faster for day-to-day work on a Mac.
-
-### Demo mode
-
-Remove `NEXT_PUBLIC_FORGE_API_URL` from `.env.local` and the frontend runs
-without a backend: processing is simulated in the browser, nothing is uploaded,
-and no output is produced. Demo mode is labeled as such everywhere and never
-mixes with real jobs. If the backend is configured but unreachable, the Studio
-says so and disables processing; it does not fall back to the simulation.
-
-## Submit a test job from the command line
-
-Generate a clip:
-
-```bash
-ffmpeg -y -f lavfi -i "testsrc2=size=640x360:rate=30:duration=3" -f lavfi -i "sine=frequency=440:duration=3" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest /tmp/clip.mp4
-```
-
-Upload it (the cookie jar holds your guest session):
-
-```bash
-curl -s -H "Origin: http://localhost:3000" -c /tmp/forge.jar -b /tmp/forge.jar -F "file=@/tmp/clip.mp4;type=video/mp4" http://localhost:8000/api/v1/uploads
-```
-
-Create a job with the `id` from the response:
-
-```bash
-curl -s -H "Origin: http://localhost:3000" -c /tmp/forge.jar -b /tmp/forge.jar -H "Content-Type: application/json" -d '{"uploadId":"<UPLOAD_ID>","preset":"balanced","upscaleFactor":2}' http://localhost:8000/api/v1/jobs
-```
-
-Poll it, then download the result:
-
-```bash
-curl -s -b /tmp/forge.jar http://localhost:8000/api/v1/jobs/<JOB_ID>
-```
-
-```bash
-curl -s -b /tmp/forge.jar -o /tmp/enhanced.mp4 http://localhost:8000/api/v1/jobs/<JOB_ID>/download
-```
-
-## Configuration
-
-Frontend (`.env.local`):
+Frontend (`.env.local`, compiled into the bundle at build time):
 
 | Variable | Purpose |
 | --- | --- |
-| `NEXT_PUBLIC_FORGE_API_URL` | Base URL of the API. Unset means demo mode. Public: compiled into the bundle |
-| `NEXT_PUBLIC_BROWSER_GPU` | `1` enables **Use my GPU** in Gameplay Studio (build time). Default `0` |
-| `NEXT_PUBLIC_CF_WEB_ANALYTICS_TOKEN` | Cloudflare Web Analytics site token for cookie-free page-view counts (build time). Unset loads no analytics |
+| `NEXT_PUBLIC_FORGE_API_URL` | Base URL of the API. Unset means demo mode |
+| `NEXT_PUBLIC_BROWSER_GPU` | `1` enables **Use my GPU** in Studio |
+| `NEXT_PUBLIC_BROWSER_AI_DETAIL` | `1` enables the AI detail upscaler |
+| `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` | Reown project ID for mobile wallet QR pairing |
+| `NEXT_PUBLIC_CLOUD_RENDERING` | `1` shows **Render in the cloud** (needs a qualified GPU worker) |
+| `NEXT_PUBLIC_CF_WEB_ANALYTICS_TOKEN` | Cloudflare Web Analytics token. Unset loads no analytics |
 
-Backend (`backend/.env`, all prefixed `FORGE_`). The full list with comments is
-in [`backend/.env.example`](backend/.env.example); the ones you are most likely
-to change:
+Backend (`backend/.env`, all prefixed `FORGE_`). The full commented list is in
+[`backend/.env.example`](backend/.env.example), including:
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `FORGE_DATABASE_URL` | SQLite file | PostgreSQL URL in `.env.example` |
-| `FORGE_REDIS_URL` | `redis://localhost:6379/0` | Queue, rate limits, worker registry |
-| `FORGE_PUBLIC_API_URL` | `http://localhost:8000` | How the browser reaches the API (used in media URLs) |
-| `FORGE_CORS_ORIGINS` | `http://localhost:3000,…` | Web origins allowed to call the API |
-| `FORGE_STORAGE_BACKEND` | `local` | `local` or `s3` |
-| `FORGE_STORAGE_ROOT`, `FORGE_WORK_DIR` | `backend/var/…` | Private storage and scratch space |
-| `FORGE_ASSET_RETENTION_HOURS` | `24` | When uploads and results are deleted |
-| `FORGE_JOB_TIMEOUT_SECONDS`, `FORGE_JOB_MAX_ATTEMPTS` | `600`, `3` | Per-attempt budget and retry limit |
-| `FORGE_AI_BACKEND` | unset | A real inference backend. Unset: AI mode stays unavailable |
+- **Holder access:** chain, token, RPC, balance block, live-pricing tiers,
+  liquidity guard and EUR/USD RPC.
+- **Access log:** directory and retention.
+- **Trusted proxies:** the peers allowed to report the visitor's IP behind the
+  Cloudflare tunnel.
+- **Storage, queue and retention** settings.
 
-With `FORGE_ENVIRONMENT=production` the backend refuses to start with the
-placeholder secret or without secure cookies.
+With `FORGE_ENVIRONMENT=production`, the backend refuses to start with insecure
+cookies or non-HTTPS origins and RPCs.
 
-## Input limits
-
-MP4 container, H.264 video, up to 300 MB and 30 seconds. Standard Studio
-accepts up to 1280×720 (or 720×1280). Gameplay Studio also accepts landscape
-1920×1080 and offers separate worker-qualified 1440p and 4K export targets.
-The browser checks these first to save a pointless upload;
-the server checks them again with FFprobe on the bytes it received, and the
-worker checks once more before processing. Frontend values live in
-`src/lib/config/limits.ts`, backend values in `backend/app/core/config.py`.
-
-## Data, privacy and retention
-
-- Uploads and results are stored under `backend/var/storage/` (git-ignored),
-  outside anything a web server exposes, under random keys.
-- There are no accounts. A guest-session cookie ties your browser to your jobs;
-  another browser cannot see or download them.
-- Files are deleted 24 hours after they are created, or immediately when you
-  remove a job from the Dashboard. Job metadata follows 30 days later.
-- Personal data is limited to two logs. The API access log (when
-  `FORGE_ACCESS_LOG_DIR` is set) records each request's IP address, time,
-  path and status, and is deleted after `FORGE_ACCESS_LOG_RETENTION_DAYS`
-  (default 14). Wallet connection records hold a public address, network and
-  time, and are deleted after `FORGE_WALLET_EVENT_RETENTION_DAYS` (default 365).
-  Behind a Cloudflare tunnel, set `FORGE_TRUSTED_PROXIES` so the IP (and the
-  per-visitor rate limits) use the visitor's address, not the tunnel's.
-  `python -m app.cli visits` reports hourly page views and unique IPs.
-- No payment data is stored.
-- **Use my GPU** (Gameplay Studio, behind `NEXT_PUBLIC_BROWSER_GPU`) renders
-  entirely in the browser. The clip and the finished MP4 never leave the
-  device, and no upload, job or session is created. The browser downloads the
-  RIFE model (about 22 MB compressed) and the ONNX Runtime files from
-  `/browser-gpu/` on first use and keeps the model in its cache. Like any
-  static file, those downloads can appear in web-server access logs.
-  Requirements, limits and qualification are in
-  [docs/BROWSER_GPU_RENDERING.md](docs/BROWSER_GPU_RENDERING.md).
-
-## Inspecting and resetting
-
-Logs are JSON lines on stderr from both processes (`npm run dev:backend` prints
-them together). Each job transition is logged with its job id.
-
-Health, queue depth and online workers:
-
-```bash
-curl -s http://localhost:8000/api/v1/health
-```
-
-A job's full history, including internal failure detail:
-
-```bash
-docker compose exec postgres psql -U forge -d forge -c "SELECT created_at, event_type, from_status, to_status, attempt, data FROM job_events ORDER BY id DESC LIMIT 20"
-```
-
-Delete expired files and metadata now:
-
-```bash
-cd backend && .venv/bin/python -m app.cli cleanup
-```
-
-Requeue or fail jobs left behind by a dead worker:
-
-```bash
-cd backend && .venv/bin/python -m app.cli recover
-```
-
-Wipe all local data (database rows, stored videos, queue):
-
-```bash
-cd backend && .venv/bin/python -m app.cli reset-dev --yes
-```
-
-Remove the containers and their volumes as well:
-
-```bash
-docker compose down -v
-```
+---
 
 ## Tests
 
@@ -267,127 +234,82 @@ docker compose down -v
 | --- | --- |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint |
-| `npm test` | Vitest: frontend unit tests |
-| `npm run test:backend` | pytest: backend, with real FFmpeg |
-| `npm run test:e2e` | Playwright: Chromium against the running stack |
+| `npm test` | Vitest: frontend and browser-GPU unit tests |
+| `npm run test:backend` | pytest: backend, with real FFmpeg and real wallet signatures |
+| `npm run test:e2e` | Playwright against the running stack (needs Redis and PostgreSQL) |
 | `npm run build` | Next.js production build |
 
-The backend suite is hermetic by default (SQLite, in-memory Redis, temp
-storage) and generates its test videos with FFmpeg. To run it against
-PostgreSQL and an S3-compatible store:
+These scripts exercise the real worker on a real GPU:
+- `scripts/browser-gpu/benchmark.mjs` and `qualify.py`: render benchmarks and
+  qualification runs;
+- `failures.mjs`: GPU-loss and fault injection;
+- `cuts.mjs`: cut detection;
+- `quality.py`: comparison against the PyTorch reference.
 
-```bash
-docker compose exec postgres psql -U forge -d forge -c "CREATE DATABASE forge_test"
-```
+---
 
-```bash
-docker compose --profile s3 up -d
-```
-
-```bash
-cd backend && FORGE_TEST_DATABASE_URL=postgresql+psycopg://forge:forge_local_dev@localhost:5432/forge_test FORGE_TEST_S3_ENDPOINT=http://localhost:8333 .venv/bin/python -m pytest
-```
-
-The end-to-end suite needs Redis and PostgreSQL up, and Chromium installed once:
-
-```bash
-npx playwright install chromium
-```
-
-It starts the API, worker and frontend itself if they are not already running.
-
-### Results (2026-11-16, macOS, Apple Silicon)
-
-| Suite | Result |
-| --- | --- |
-| `npm run typecheck`, `npm run lint`, `ruff check` | Pass |
-| Vitest | 66 passed |
-| pytest — SQLite, in-memory Redis, local storage | 138 passed, 2 skipped (the S3 tests) |
-| pytest — PostgreSQL 16, SeaweedFS (S3) | 140 passed |
-| Playwright — Chromium | 7 passed |
-| `npm run build` | Pass, in live mode and in demo mode |
-| Backend Docker image | Builds; FFmpeg and the standard engine available inside it |
-
-What the backend tests cover:
-
-| Area | Examples |
-| --- | --- |
-| Upload validation | wrong codec, too long, too large a frame, oversized file cut off mid-stream, non-MP4 content with an `.mp4` name, malformed MP4, empty file |
-| Job API | creation, duplicate and idempotent requests, unknown preset/scale/mode, AI mode refused, active-job limit, queue outage |
-| Processing (real FFmpeg) | full pipeline and independent FFprobe check of the download, all presets, silent clips, range requests, measured progress |
-| Failure handling | corrupt input, output failing verification, transient failure retried, retries exhausted, timeout, duplicate delivery, worker that lost its claim |
-| Cancellation | queued job, and a job cancelled while FFmpeg is running |
-| Authorization | another session and an anonymous client get 404 on every job and media route; copied source, preview and download URLs require the owner cookie |
-| Database integrity | foreign keys, ownership, CHECK constraints, unique indexes, concurrent claims and finalization |
-| Migrations | upgrade matches the models, downgrade, linear history |
-| Retention | expiry, purge order, files in use, storage failure, orphan sweep, dead-worker recovery |
-| AI adapter | unavailable without a backend; frame pipeline with a test double; an unenhanced result is rejected |
-
-What the Playwright suite does in a real browser: uploads a clip through the
-Studio, watches the real job, checks that the comparison shows a 640×360
-original beside a 1280×720 output playing in step, downloads the file and
-verifies it with FFprobe, then finds and removes the job on the Dashboard. It
-also covers cancelling mid-run with measured progress on screen, a clip that
-fails processing, a rejected codec, server-side enforcement when the browser is
-bypassed, an unreachable backend, and one visitor being unable to see another's
-jobs.
-
-### Not verified
-
-- **NVIDIA GPUs.** Neither GPU host was reachable. GPU detection
-  (`nvidia-smi`), a CUDA image and any inference are untested. No model exists
-  in the codebase.
-- **The forking and spawning worker classes.** macOS uses the in-process
-  worker; the Linux default was not run. The Docker image was built and its
-  engine checked, but a job was not run inside the container.
-- **Production S3 providers.** The S3 adapter was tested against SeaweedFS only.
-- **Load.** Nothing was load tested. Rate limits and quotas are unit tested, not
-  tuned.
-- **Safari, Firefox and physical phones.** Chromium only.
-- **Real-world footage.** Tests use generated clips, plus the bundled sample in
-  a manual browser pass. Phone videos with rotation metadata, variable frame
-  rates or unusual audio are handled in code but were not tested with real files.
-
-## Routes
+## Pages
 
 | Route | Purpose |
 | --- | --- |
-| `/` | Landing page: 3D hero, illustrative before/after player, features, FAQ |
-| `/studio` | Upload a clip, choose a preset, process it, compare and download |
-| `/dashboard` | Your jobs: status, input and output details, compare, download, remove |
-| `/pricing` | Plan structure and credit factors (no prices, no checkout) |
-| `/ecosystem` | FORGE roadmap and the planned `$FORGE` token |
+| `/` | Landing page |
+| `/studio` | Gameplay Studio: load a clip, render on your GPU, compare and download |
+| `/technology` | How the pipeline works, with an interactive demo |
+| `/model-lab` | A live 3D world of the AI agents behind FORGE |
+| `/pricing` | Free tier, holder tiers, live $FORGE minimums, wallet connection |
+| `/ecosystem` | Roadmap and $FORGE status |
+| `/dashboard` | Your cloud jobs and local render history |
+| `/how-it-works`, `/supported-formats`, `/faq`, `/privacy` | Guides |
 
-The before/after pair on the landing page is still the bundled illustrative
-sample (`public/demo/`, rendered by `scripts/generate-demo-clips.swift`), and is
-labeled as not being model output. Comparisons in the Studio and Dashboard are
-your own original and its real result.
+---
+
+## Privacy
+
+- **Local renders never upload anything.** The clip and the finished MP4 stay on
+  your device.
+- **API request logs** record your IP address, the time and the address
+  requested. They're kept for **14 days** for security, abuse prevention and
+  visitor counts.
+- **Wallet records** hold a public address, network and time. They're kept for
+  **365 days** to count holders. They never include an IP address or a link to
+  your videos.
+- **Cloud uploads,** when enabled, are deleted 24 hours after creation.
+
+Details: [forgeenhance.xyz/privacy](https://forgeenhance.xyz/privacy).
+
+---
 
 ## Project layout
 
 ```text
-src/            Next.js frontend (app, components, features, lib, types)
-e2e/            Playwright specs
-backend/app/    FastAPI app: api, core, db, schemas, services, processing, workers
-backend/migrations/   Alembic
-backend/tests/  pytest
-docs/           DATABASE.md, GPU_INTEGRATION.md
-scripts/        dev-backend.sh, generate-demo-clips.swift
-compose.yaml    Redis, PostgreSQL, optional S3 store and containerised backend
+src/                    Next.js frontend (app routes, components, features, lib)
+public/browser-gpu/     In-browser render worker, WGSL renderer, ONNX models and manifests
+backend/                FastAPI API, workers, Alembic migrations, pytest suite
+interpolation/          Native NVIDIA (LibTorch/CUDA) gameplay interpolation worker and model export
+scripts/browser-gpu/    Benchmarks, qualification, quality and fault-injection tools
+docs/                   Architecture, browser GPU plan, GPU integration, database, audits
+e2e/                    Playwright specs
+compose.yaml            Redis, PostgreSQL and the containerised backend
 ```
 
-## Known limitations
+More: [`ARCHITECTURE.md`](ARCHITECTURE.md) ·
+[`docs/BROWSER_GPU_RENDERING.md`](docs/BROWSER_GPU_RENDERING.md) ·
+[`docs/GPU_INTEGRATION.md`](docs/GPU_INTEGRATION.md) ·
+[`docs/DATABASE.md`](docs/DATABASE.md) ·
+[`interpolation/README.md`](interpolation/README.md)
 
-- **Standard Enhancement is not AI.** It reduces noise and resamples. On clean
-  footage the visible difference is mostly the larger frame.
-- **Guest sessions only.** Clearing cookies loses access to your jobs. There is
-  no sign-in, and no way to recover a session.
-- **Progress** is measured only during the FFmpeg pass. Validation and
-  verification show activity without a percentage.
-- **Status updates are polled** once a second. Server-sent events would be a
-  change inside `HttpEnhancementClient` only.
-- **One processing mode is selectable.** The Studio always submits `standard`.
-- **Cancellation of a running job is cooperative** and takes about a second.
-- **Export access.** Clips up to and including 10 seconds are free. For longer clips the live API checks a session-bound wallet signature and the balance of the configured FORGE ERC-20 token. Configure the chain ID, RPC endpoint, contract address and minimum whole-token balance in `backend/.env` using the holder settings in `backend/.env.example`. Until configured, longer exports are unavailable. Browser demo runs produce no export.
+---
 
-Guest sessions and wallet authorization are documented in [the access audit](docs/ACCESS_AUDIT.md).
+## Credits and licenses
+
+| Component | License |
+| --- | --- |
+| [Practical-RIFE](https://github.com/hzwer/Practical-RIFE) 4.25 weights (frame interpolation) | MIT |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) `realesr-general-x4v3` (base of AI detail) | BSD-3-Clause |
+| [ONNX Runtime Web](https://onnxruntime.ai) | MIT |
+| [Mediabunny](https://mediabunny.dev) | MPL-2.0 |
+| Wallet icons, © 2024 0xa3k5 (`public/wallets/LICENSE.txt`) | MIT |
+| [Duskline](https://github.com/Srikarmk/duskline) gameplay clip used in the Studio comparison | MIT |
+
+GTA VI gameplay footage used for fine-tuning and evaluation is © Rockstar Games.
+It isn't redistributed in this repository.
